@@ -41,11 +41,16 @@
   }
 }
 
-/* Border radius softening — prototype used `border-radius: 2px` as a design
-   token (React serializes inline style as `border-radius:2px` — NO space).
-   By default, soften to a 12px rounded rectangle. Small CTA buttons get a
-   full pill when their padding matches a standard horizontal CTA pattern. */
-[style*="border-radius:2px"] {
+/* Border radius softening — prototype used `border-radius: 2px` (and a few
+   4px, 6px, 8px) as design tokens. React serializes inline style WITHOUT
+   space after the colon. Soften anything under 10px to a 12px rounded rect. */
+[style*="border-radius:2px"],
+[style*="border-radius:3px"],
+[style*="border-radius:4px"],
+[style*="border-radius:5px"],
+[style*="border-radius:6px"],
+[style*="border-radius:7px"],
+[style*="border-radius:8px"] {
   border-radius: 12px !important;
 }
 /* Small CTA buttons (two-value padding like "14px 24px") → pill shape */
