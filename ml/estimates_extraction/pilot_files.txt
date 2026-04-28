@@ -1,0 +1,10 @@
+# 8 files spanning the variety of estimate types. Paths are relative to
+# ESTIMATES_SOURCE_DIR.
+790 Curtin.pdf
+655 Bledsoe.pdf
+985 Bolka Deck.pdf
+628 Chustz.pdf
+973 Stevens Carpentry.pdf
+765 Smith Revised.pdf
+Ada Lopez.doc
+572 Smith.doc
