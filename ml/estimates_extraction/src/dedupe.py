@@ -4,9 +4,9 @@ canonical revision per estimate."""
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Optional
+from typing import Iterable, Optional
 
 # Estimate number: 3-4 digit run, optionally preceded by 0s.
 # Prefers a leading number; falls back to a trailing number elsewhere
@@ -78,3 +78,78 @@ def revision_rank(label: str) -> int:
     if m:
         return 1 + int(m.group(1))
     return 0
+
+
+EXCLUDED_DIRS = {"Subcontracting"}
+EXCLUDED_EXTS = {".lnk"}
+LOCKFILE_PREFIX = "~$"
+SUPPORTED_EXTS = {".pdf", ".docx", ".doc"}
+FORMAT_PRIORITY = {".pdf": 0, ".docx": 1, ".doc": 2}  # lower = preferred
+
+
+@dataclass
+class InventoryItem:
+    path: Path
+    estimate_number: int
+    revision_label: str
+    revision_rank_value: int
+    source_format: str  # "pdf" | "docx" | "doc"
+
+
+@dataclass
+class Inventory:
+    selected: list[InventoryItem] = field(default_factory=list)
+    flagged: list[Path] = field(default_factory=list)  # no estimate-number files
+
+
+def _is_excluded(path: Path) -> bool:
+    if path.name.startswith(LOCKFILE_PREFIX):
+        return True
+    if path.suffix.lower() in EXCLUDED_EXTS:
+        return True
+    if any(part in EXCLUDED_DIRS for part in path.parts):
+        return True
+    if path.suffix.lower() not in SUPPORTED_EXTS:
+        return True
+    return False
+
+
+def build_inventory(paths: Iterable[Path]) -> Inventory:
+    """Walk a list of file paths, exclude irrelevant files, group remaining
+    files by estimate number, pick the highest-revision-then-best-format file
+    per estimate. Files with no parsable estimate number go to `flagged`."""
+    inv = Inventory()
+    candidates: dict[int, list[InventoryItem]] = {}
+
+    for path in paths:
+        if _is_excluded(path):
+            continue
+        num = parse_estimate_number(path.name)
+        if num is None:
+            inv.flagged.append(path)
+            continue
+        label = parse_revision_label(path.name)
+        candidates.setdefault(num, []).append(
+            InventoryItem(
+                path=path,
+                estimate_number=num,
+                revision_label=label,
+                revision_rank_value=revision_rank(label),
+                source_format=path.suffix.lower().lstrip("."),
+            )
+        )
+
+    for num, group in candidates.items():
+        # Sort by (revision_rank desc, format_priority asc)
+        group.sort(
+            key=lambda i: (-i.revision_rank_value, FORMAT_PRIORITY.get(f".{i.source_format}", 99))
+        )
+        inv.selected.append(group[0])
+
+    inv.selected.sort(key=lambda i: i.estimate_number)
+    return inv
+
+
+def discover_files(source_dir: Path) -> list[Path]:
+    """Recursively list every file under source_dir."""
+    return [p for p in source_dir.rglob("*") if p.is_file()]
