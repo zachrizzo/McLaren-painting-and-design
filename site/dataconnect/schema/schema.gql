@@ -1,0 +1,81 @@
+type Lead @table(name: "leads") {
+  id: UUID! @default(expr: "uuidV4()")
+  createdAt: Timestamp! @col(name: "created_at")
+  updatedAt: Timestamp! @col(name: "updated_at")
+  source: String!
+
+  jobType: String! @col(name: "job_type")
+  addressLine: String @col(name: "address_line")
+  city: String
+  state: String
+  zip: String
+  sqft: Int
+  rooms: Any
+  surfaces: Any
+  addOns: Any @col(name: "add_ons")
+  condition: Int
+  photos: Any
+
+  firstName: String! @col(name: "first_name")
+  lastName: String @col(name: "last_name")
+  email: String!
+  phone: String!
+  preferredWindow: String @col(name: "preferred_window")
+
+  quoteLow: Float @col(name: "quote_low")
+  quoteMid: Float @col(name: "quote_mid")
+  quoteHigh: Float @col(name: "quote_high")
+  quoteHours: Int @col(name: "quote_hours")
+  quoteDays: Int @col(name: "quote_days")
+
+  aiQuoteLow: Float @col(name: "ai_quote_low")
+  aiQuoteMid: Float @col(name: "ai_quote_mid")
+  aiQuoteHigh: Float @col(name: "ai_quote_high")
+  aiQuoteHours: Int @col(name: "ai_quote_hours")
+  aiQuoteDays: Int @col(name: "ai_quote_days")
+  aiConfidence: Float @col(name: "ai_confidence")
+  aiMethod: String @col(name: "ai_method")
+
+  verifiedQuoteLow: Float @col(name: "verified_quote_low")
+  verifiedQuoteMid: Float @col(name: "verified_quote_mid")
+  verifiedQuoteHigh: Float @col(name: "verified_quote_high")
+  verifiedAt: Timestamp @col(name: "verified_at")
+  verifiedBy: String @col(name: "verified_by")
+
+  correctedQuoteLow: Float @col(name: "corrected_quote_low")
+  correctedQuoteMid: Float @col(name: "corrected_quote_mid")
+  correctedQuoteHigh: Float @col(name: "corrected_quote_high")
+  correctedQuoteNotes: String @col(name: "corrected_quote_notes")
+  correctedQuoteUpdatedAt: Timestamp @col(name: "corrected_quote_updated_at")
+  correctedQuoteUpdatedBy: String @col(name: "corrected_quote_updated_by")
+
+  notes: String
+  utm: Any
+  referer: String
+  userAgent: String @col(name: "user_agent")
+  ipHash: String @col(name: "ip_hash")
+  status: String!
+  ownerNote: String @col(name: "owner_note")
+}
+
+type Contact @table(name: "contacts") {
+  id: UUID! @default(expr: "uuidV4()")
+  createdAt: Timestamp! @col(name: "created_at")
+  name: String!
+  email: String!
+  phone: String
+  message: String!
+  referer: String
+  userAgent: String @col(name: "user_agent")
+  ipHash: String @col(name: "ip_hash")
+}
+
+type EstimateAuditEvent @table(name: "estimate_audit_events") {
+  id: UUID! @default(expr: "uuidV4()")
+  lead: Lead!
+  createdAt: Timestamp! @col(name: "created_at")
+  actorEmail: String! @col(name: "actor_email")
+  action: String!
+  beforeState: Any @col(name: "before_state")
+  afterState: Any @col(name: "after_state")
+}

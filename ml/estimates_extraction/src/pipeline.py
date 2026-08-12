@@ -19,7 +19,7 @@ from tqdm import tqdm
 
 from src.convert import file_to_text
 from src.dedupe import InventoryItem, build_inventory, discover_files
-from src.extract import extract_from_text
+from src.extract import extract_from_text, extract_from_text_via_cli
 from src.schema import ExtractedEstimate, LLMExtraction
 from src.validate import apply_validation
 
@@ -51,6 +51,7 @@ def _process_one(
     item: InventoryItem,
     converted_cache: Path,
     extracted_cache: Path,
+    backend: str = "sdk",
 ) -> tuple[ExtractedEstimate | None, dict]:
     """Convert -> extract -> validate one file. Returns (record_or_None, log_entry)."""
     log: dict = {
@@ -68,7 +69,10 @@ def _process_one(
     t0 = time.time()
     try:
         text = file_to_text(item.path, cache_dir=converted_cache)
-        result = extract_from_text(text, cache_dir=extracted_cache)
+        if backend == "cli":
+            result = extract_from_text_via_cli(text, cache_dir=extracted_cache)
+        else:
+            result = extract_from_text(text, cache_dir=extracted_cache)
         llm: LLMExtraction = result.extraction
         log["cached"] = result.cached
         log["input_tokens"] = result.input_tokens
@@ -99,11 +103,12 @@ def run(
     limit: int | None = None,
     name_filter: str | None = None,
     workers: int = 4,
+    backend: str = "sdk",
 ) -> None:
-    load_dotenv()
     converted_cache = cache_dir / "converted"
-    extracted_cache = cache_dir / "extracted"
+    extracted_cache = cache_dir / ("extracted_cli" if backend == "cli" else "extracted")
     outputs_dir.mkdir(parents=True, exist_ok=True)
+    print(f"[backend] {backend}")
 
     if pilot:
         paths = _load_pilot_paths(source_dir)
@@ -128,7 +133,7 @@ def run(
     logs: list[dict] = []
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        futures = {pool.submit(_process_one, it, converted_cache, extracted_cache): it for it in items}
+        futures = {pool.submit(_process_one, it, converted_cache, extracted_cache, backend): it for it in items}
         for fut in tqdm(as_completed(futures), total=len(futures), desc="extract"):
             rec, log = fut.result()
             logs.append(log)
@@ -168,6 +173,9 @@ def main() -> None:
     p.add_argument("--filter", dest="name_filter", default=None,
                    help="Regex applied to filename")
     p.add_argument("--workers", type=int, default=4)
+    p.add_argument("--backend", choices=["sdk", "cli"], default="sdk",
+                   help="sdk = Anthropic SDK (Sonnet, billed per-token); "
+                        "cli = Claude Code CLI subprocess (Haiku, billed against subscription)")
     args = p.parse_args()
 
     load_dotenv()
@@ -184,6 +192,7 @@ def main() -> None:
         limit=args.limit,
         name_filter=args.name_filter,
         workers=args.workers,
+        backend=args.backend,
     )
 
 

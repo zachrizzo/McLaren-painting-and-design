@@ -31,9 +31,9 @@ export const SERVICES = {
       ['What about cleanup?', 'Every evening, floors swept, drop cloths folded, trash taken out. Final day, every room is left cleaner than we found it.'],
     ],
     examples: [
-      { tag: 'McLean · 5 rooms', cost: '$7,200', src: 'img/painter-blue-wall.png', pos: '50% 50%' },
-      { tag: 'Reston · Whole home', cost: '$12,400', src: 'img/painter-ceiling-patch.png', pos: '50% 50%' },
-      { tag: 'Arlington · 2 rooms', cost: '$3,100', src: 'img/portrait-roller.png', pos: '50% 40%' },
+      { tag: 'McLean · 5 rooms', cost: '$7,200', src: 'img/projects/mclean-blue-after.jpg', before: 'img/projects/mclean-blue-before.jpg', after: 'img/projects/mclean-blue-after.jpg', pos: '50% 50%' },
+      { tag: 'Fairfax · Whole home', cost: '$12,400', src: 'img/projects/fx-whole-after.jpg', before: 'img/projects/fx-whole-before.jpg', after: 'img/projects/fx-whole-after.jpg', pos: '50% 50%' },
+      { tag: 'Vienna · 2 rooms', cost: '$3,100', src: 'img/projects/vienna-bed-after.jpg', before: 'img/projects/vienna-bed-before.jpg', after: 'img/projects/vienna-bed-after.jpg', pos: '50% 50%' },
     ],
   },
   exterior: {
@@ -68,9 +68,9 @@ export const SERVICES = {
       ['Do you spray or brush?', 'Spray-and-back-roll is our default on siding. Trim, doors and shutters are brushed. Shutters usually come off the house and get painted on sawhorses for a cleaner finish.'],
     ],
     examples: [
-      { tag: 'Great Falls · Full exterior', cost: '$18,400', src: 'img/crew-three-exterior.png', pos: '50% 50%' },
-      { tag: 'Vienna · Cedar repaint', cost: '$9,800', src: 'img/crew-exterior-ladder.png', pos: '50% 50%' },
-      { tag: 'Herndon · Trim & shutters', cost: '$3,900', src: 'img/crew-three-exterior.png', pos: '30% 50%' },
+      { tag: 'Great Falls · Full exterior', cost: '$18,400', src: 'img/projects/gf-exterior-after.jpg', before: 'img/projects/gf-exterior-before.jpg', after: 'img/projects/gf-exterior-after.jpg', pos: '50% 50%' },
+      { tag: 'Reston · Cedar repaint', cost: '$9,800', src: 'img/projects/reston-hq-after.jpg', before: 'img/projects/reston-hq-before.jpg', after: 'img/projects/reston-hq-after.jpg', pos: '50% 50%' },
+      { tag: 'Falls Church · Historic trim', cost: '$16,400', src: 'img/projects/fc-craftsman-after.jpg', before: 'img/projects/fc-craftsman-before.jpg', after: 'img/projects/fc-craftsman-after.jpg', pos: '50% 50%' },
     ],
   },
   commercial: {
@@ -79,7 +79,7 @@ export const SERVICES = {
     eyebrow: 'Service · Commercial',
     tagline: 'without pausing your business',
     sub: 'Offices, medical suites, retail build-outs, HOA common areas and multi-unit exteriors. After-hours crews, zero-VOC paints, and coordinated scheduling so your tenants never see a drop cloth during business hours.',
-    hero: 'img/crew-three-exterior.png',
+    hero: 'img/projects/gf-office-after.jpg',
     heroPos: '50% 55%',
     range: ['$6,000', '$85,000+'],
     rangeNote: 'Typical 4K sqft office: $12K–$22K',
@@ -104,9 +104,9 @@ export const SERVICES = {
       ['Payment terms?', 'Net 30 standard for commercial. Deposit waived for repeat accounts after the first job.'],
     ],
     examples: [
-      { tag: 'Tysons · Medical office · 4 evenings', cost: '$14,200', src: 'img/crew-three-exterior.png', pos: '50% 50%' },
-      { tag: 'Reston · 22-unit HOA exterior', cost: '$68,000', src: 'img/crew-exterior-ladder.png', pos: '50% 50%' },
-      { tag: 'Arlington · Retail build-out', cost: '$8,900', src: 'img/painter-blue-wall.png', pos: '50% 50%' },
+      { tag: 'Great Falls · Medical office · 4 evenings', cost: '$14,200', src: 'img/projects/gf-office-after.jpg', before: 'img/projects/gf-office-before.jpg', after: 'img/projects/gf-office-after.jpg', pos: '50% 50%' },
+      { tag: 'Reston · 22-unit HOA exterior', cost: '$68,000', src: 'img/projects/reston-hq-after.jpg', before: 'img/projects/reston-hq-before.jpg', after: 'img/projects/reston-hq-after.jpg', pos: '50% 50%' },
+      { tag: 'Tysons · Condo common area', cost: '$8,900', src: 'img/projects/tys-condo-after.jpg', before: 'img/projects/tys-condo-before.jpg', after: 'img/projects/tys-condo-after.jpg', pos: '50% 50%' },
     ],
   },
   repair: {
@@ -139,9 +139,9 @@ export const SERVICES = {
       ['How fast can you start?', 'Most small drywall jobs start within a week. Larger repair + repaint jobs stack into our normal 2–3 week lead time.'],
     ],
     examples: [
-      { tag: 'Vienna · Ceiling water damage', cost: '$680', src: 'img/painter-ceiling-patch.png', pos: '50% 50%' },
-      { tag: 'Reston · Popcorn removal, 3 rooms', cost: '$4,100', src: 'img/painter-ceiling-patch.png', pos: '50% 40%' },
-      { tag: 'Arlington · Exterior trim rebuild', cost: '$2,400', src: 'img/crew-exterior-ladder.png', pos: '50% 50%' },
+      { tag: 'Arlington · Ceiling water damage', cost: '$680', src: 'img/projects/arl-ceiling-after.jpg', before: 'img/projects/arl-ceiling-before.jpg', after: 'img/projects/arl-ceiling-after.jpg', pos: '50% 50%' },
+      { tag: 'Herndon · Wall repair + feature color', cost: '$4,100', src: 'img/projects/herndon-feat-after.jpg', before: 'img/projects/herndon-feat-before.jpg', after: 'img/projects/herndon-feat-after.jpg', pos: '50% 50%' },
+      { tag: 'Falls Church · Exterior trim rebuild', cost: '$2,400', src: 'img/projects/fc-craftsman-after.jpg', before: 'img/projects/fc-craftsman-before.jpg', after: 'img/projects/fc-craftsman-after.jpg', pos: '50% 50%' },
     ],
   },
   deck: {
@@ -150,7 +150,7 @@ export const SERVICES = {
     eyebrow: 'Service · Deck & Fence',
     tagline: 'stained right, once',
     sub: 'Deck and fence strip, sand, and restain. Semi-transparent or solid. Cedar, pressure-treated, or Ipe — we\'ve done all of them. Prep takes longer than staining; that\'s a feature, not a bug.',
-    hero: 'img/crew-exterior-ladder.png',
+    hero: 'img/projects/oak-deck-after.jpg',
     heroPos: '50% 50%',
     range: ['$900', '$8,400'],
     rangeNote: 'Typical 300sqft deck restain: $1.6K–$2.4K',
@@ -174,9 +174,9 @@ export const SERVICES = {
       ['Do you replace rotted boards?', 'Yes, at cost plus labor. We\'ll match the wood species. Usually comes up most on 15+ year old decks.'],
     ],
     examples: [
-      { tag: 'Oakton · 480sqft cedar deck', cost: '$2,400', src: 'img/crew-exterior-ladder.png', pos: '50% 50%' },
-      { tag: 'Reston · 120ft fence restain', cost: '$1,800', src: 'img/crew-exterior-ladder.png', pos: '50% 60%' },
-      { tag: 'Great Falls · Ipe + rails', cost: '$6,900', src: 'img/crew-three-exterior.png', pos: '50% 50%' },
+      { tag: 'Oakton · 480sqft cedar deck', cost: '$2,400', src: 'img/projects/oak-deck-after.jpg', before: 'img/projects/oak-deck-before.jpg', after: 'img/projects/oak-deck-after.jpg', pos: '50% 50%' },
+      { tag: 'Reston · 120ft fence restain', cost: '$1,800', src: 'img/projects/reston-hq-after.jpg', before: 'img/projects/reston-hq-before.jpg', after: 'img/projects/reston-hq-after.jpg', pos: '50% 50%' },
+      { tag: 'Great Falls · Ipe + rails', cost: '$6,900', src: 'img/projects/gf-exterior-after.jpg', before: 'img/projects/gf-exterior-before.jpg', after: 'img/projects/gf-exterior-after.jpg', pos: '50% 50%' },
     ],
   },
 };

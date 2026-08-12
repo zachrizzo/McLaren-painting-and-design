@@ -1,21 +1,21 @@
 import type { Metadata } from "next";
 import { Fraunces, Inter } from "next/font/google";
 import "./globals.css";
-import { JsonLd, localBusinessSchema } from "@/components/seo/json-ld";
+import { JsonLd, localBusinessSchema, websiteSchema } from "@/components/seo/json-ld";
 import { Analytics } from "@/components/analytics";
 
 const fraunces = Fraunces({
   subsets: ["latin"],
-  variable: "--font-fraunces",
   display: "swap",
+  variable: "--font-fraunces",
   weight: ["300", "400", "500"],
   style: ["normal", "italic"],
 });
 
 const inter = Inter({
   subsets: ["latin"],
-  variable: "--font-inter",
   display: "swap",
+  variable: "--font-inter",
   weight: ["300", "400", "500", "600", "700"],
 });
 
@@ -27,6 +27,28 @@ export const metadata: Metadata = {
   },
   description:
     "Licensed & insured painting contractor serving Northern Virginia for 20+ years. Interior, exterior, commercial, repairs. Get an instant quote in 60 seconds.",
+  applicationName: "McLaren Painting & Design",
+  authors: [{ name: "McLaren Painting & Design", url: "https://mclarenpainting.com" }],
+  creator: "McLaren Painting & Design, LLC",
+  publisher: "McLaren Painting & Design, LLC",
+  category: "Home Services",
+  keywords: [
+    "painting contractor",
+    "house painting",
+    "interior painting",
+    "exterior painting",
+    "commercial painting",
+    "drywall repair",
+    "deck staining",
+    "Northern Virginia painters",
+    "Reston VA painters",
+    "McLean VA painters",
+    "Arlington VA painters",
+    "Fairfax painters",
+    "Vienna VA painters",
+    "DMV painting contractor",
+  ],
+  alternates: { canonical: "/" },
   openGraph: {
     title: "McLaren Painting & Design",
     description: "Painting, done right. On time. DPOR-licensed DMV painting contractor.",
@@ -40,8 +62,17 @@ export const metadata: Metadata = {
     title: "McLaren Painting & Design",
     description: "Painting, done right. On time.",
   },
-  icons: { icon: "/img/logo-mclaren-transparent.png" },
-  robots: { index: true, follow: true },
+  robots: {
+    index: true,
+    follow: true,
+    googleBot: {
+      index: true,
+      follow: true,
+      "max-image-preview": "large",
+      "max-snippet": -1,
+      "max-video-preview": -1,
+    },
+  },
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
@@ -49,7 +80,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html lang="en" className={`${fraunces.variable} ${inter.variable}`}>
       <body>
         {children}
-        <JsonLd data={localBusinessSchema()} />
+        <JsonLd data={[localBusinessSchema(), websiteSchema()]} />
         <Analytics />
       </body>
     </html>

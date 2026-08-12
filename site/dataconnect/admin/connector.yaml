@@ -1,0 +1,5 @@
+connectorId: "admin"
+generate:
+  javascriptSdk:
+    outputDir: "../../lib/firebase/generated/admin"
+    package: "@mclaren/firebase-admin-connector"

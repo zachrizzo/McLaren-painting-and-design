@@ -1,19 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
-import crypto from "crypto";
 import { ContactRequestSchema } from "@/lib/validation";
-import { supabaseAdmin } from "@/lib/supabase/server";
+import { createContact } from "@/lib/firebase/leads";
 import { sendEmail, LEAD_ALERT_EMAIL } from "@/lib/resend";
 import { contactAlert } from "@/lib/email-templates";
+import { hashIp } from "@/lib/request-ip";
 
 export const runtime = "nodejs";
-
-function hashIp(req: NextRequest): string {
-  const ip =
-    req.headers.get("x-forwarded-for")?.split(",")[0].trim() ||
-    req.headers.get("x-real-ip") ||
-    "unknown";
-  return crypto.createHash("sha256").update(ip).digest("hex").slice(0, 32);
-}
 
 export async function POST(req: NextRequest) {
   let body: unknown;
@@ -38,19 +30,10 @@ export async function POST(req: NextRequest) {
   const ip_hash = hashIp(req);
 
   try {
-    const { error } = await supabaseAdmin().from("contacts").insert({
-      name: data.name,
-      email: data.email,
-      phone: data.phone,
-      message: data.message,
-      referer: data.referer,
-      user_agent: data.userAgent ?? req.headers.get("user-agent") ?? undefined,
+    await createContact(
+      { ...data, userAgent: data.userAgent ?? req.headers.get("user-agent") ?? undefined },
       ip_hash,
-    });
-    if (error) {
-      console.error("contacts insert", error);
-      return NextResponse.json({ ok: false, error: "db" }, { status: 500 });
-    }
+    );
 
     const mail = contactAlert({
       name: data.name,

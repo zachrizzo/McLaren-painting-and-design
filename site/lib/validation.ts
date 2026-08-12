@@ -1,8 +1,23 @@
 import { z } from "zod";
+import {
+  ALLOWED_QUOTE_PHOTO_TYPES,
+  MAX_QUOTE_PHOTO_BYTES,
+  QUOTE_PHOTO_PROVIDER,
+} from "@/lib/quote-photos";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Shared Zod schemas for API route validation
 // ─────────────────────────────────────────────────────────────────────────────
+
+export const QuotePhotoReferenceSchema = z.object({
+  provider: z.literal(QUOTE_PHOTO_PROVIDER).optional(),
+  bucket: z.string().min(3).max(180),
+  path: z.string().min(3).max(500),
+  name: z.string().max(180).optional(),
+  type: z.enum(ALLOWED_QUOTE_PHOTO_TYPES as [string, ...string[]]).optional(),
+  size: z.number().int().min(0).max(MAX_QUOTE_PHOTO_BYTES).optional(),
+});
+export type QuotePhotoRequest = z.infer<typeof QuotePhotoReferenceSchema>;
 
 export const QuoteRequestSchema = z.object({
   // Honeypot — must be empty. Bots usually fill this.
@@ -18,7 +33,7 @@ export const QuoteRequestSchema = z.object({
   surfaces: z.array(z.any()).optional(),
   addOns: z.record(z.boolean()).optional(),
   condition: z.number().int().min(1).max(5).optional(),
-  photos: z.array(z.string().url()).max(12).optional(),
+  photos: z.array(z.union([z.string().url(), QuotePhotoReferenceSchema])).max(12).optional(),
 
   firstName: z.string().min(1).max(80),
   lastName: z.string().max(80).optional(),

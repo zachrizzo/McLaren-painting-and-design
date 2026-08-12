@@ -7,10 +7,10 @@ Next.js 14 App Router website for [McLaren Painting & Design, LLC](https://mclar
 - **Framework**: Next.js 14 (App Router) + TypeScript
 - **Styling**: Tailwind CSS + inline styles (legacy, from the original Claude Design export)
 - **Fonts**: Fraunces (display) + Inter (body) via `next/font`
-- **Database**: Supabase (Postgres + RLS)
+- **Firebase**: App Hosting, Auth, Cloud Storage, Data Connect / Cloud SQL Postgres
 - **Email**: Resend
 - **SMS**: Twilio (stubbed — A2P registration in progress)
-- **Hosting**: Vercel
+- **Hosting**: Firebase App Hosting
 - **Analytics**: GA4 + GTM + Microsoft Clarity (all env-gated)
 
 ## Getting started
@@ -21,7 +21,7 @@ npm install
 
 # 2. Set up environment
 cp .env.example .env.local
-# Fill in values from Supabase + Resend dashboards
+# Fill in values from Firebase + Resend dashboards
 
 # 3. Run dev server
 npm run dev
@@ -32,46 +32,43 @@ npm run dev
 
 See [.env.example](.env.example) for the full list. Required for production:
 
-- `NEXT_PUBLIC_SUPABASE_URL` — Supabase project URL
-- `SUPABASE_SERVICE_ROLE_KEY` — server-side Supabase key (never expose to client)
+- `FIREBASE_PROJECT_ID` — Firebase project ID
+- `NEXT_PUBLIC_FIREBASE_API_KEY` — Firebase Web API key for Auth login
+- `NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN` — Firebase Auth domain
+- `FIREBASE_STORAGE_BUCKET` — Cloud Storage bucket for quote photos
+- `FIREBASE_DATABASE_URL` — Cloud SQL Postgres connection string
+- `FIREBASE_CLIENT_EMAIL` + `FIREBASE_PRIVATE_KEY` — local/server Admin SDK credentials when application-default credentials are unavailable
 - `RESEND_API_KEY` — email sending
 - `LEAD_NOTIFICATION_EMAIL` — where Rob receives lead alerts
+- `ADMIN_EMAILS` — comma-separated Firebase Auth emails allowed into `/admin` unless custom claims are set
 - `NEXT_PUBLIC_SITE_URL` — canonical base (e.g. `https://mclarenpainting.com`)
 
 Optional:
 - `NEXT_PUBLIC_GA_ID`, `NEXT_PUBLIC_GTM_ID`, `NEXT_PUBLIC_CLARITY_ID` — analytics
 - `SMS_ENABLED=true` + Twilio creds — enable SMS alerts once A2P approval lands
 
-## Database setup
+## Firebase setup
 
-Run [supabase/migrations/0001_init.sql](supabase/migrations/0001_init.sql) in the Supabase SQL editor, or via the Supabase CLI:
+Create the Firebase project with Auth, Cloud Storage, App Hosting, and Data Connect / Cloud SQL. Apply the SQL schema in [firebase/sql/0001_admin_portal.sql](firebase/sql/0001_admin_portal.sql) to the Cloud SQL Postgres database.
 
 ```bash
-supabase db push
+npx firebase-tools deploy --only storage
+# Data Connect schema lives in dataconnect/ and can be deployed after the Firebase CLI is initialized.
 ```
 
 This creates:
 - `leads` — quote tool submissions
+- Cloud Storage quote photos under `incoming/{YYYY-MM}/...`
 - `contacts` — contact form submissions
-- `customers`, `jobs`, `job_photos` — used by the customer portal (phase 3+)
-- `historical_estimates` — populated by the PDF ingestion script (phase 7)
+- `estimate_audit_events` — future audit trail for admin estimate verification
 
-Row Level Security is enabled: anonymous users can INSERT to `leads` and `contacts` only. Reads use the service role key through API routes.
+All lead/contact writes go through server API routes. Storage rules deny direct browser access; the app serves admin previews with signed URLs.
 
-## Deploy to Vercel
+## Deploy to Firebase App Hosting
 
 ```bash
-# One-time
-vercel link
-vercel env add NEXT_PUBLIC_SUPABASE_URL
-vercel env add SUPABASE_SERVICE_ROLE_KEY
-vercel env add RESEND_API_KEY
-vercel env add LEAD_NOTIFICATION_EMAIL
-vercel env add NEXT_PUBLIC_SITE_URL
-# ...analytics vars as needed
-
-# Deploy
-vercel --prod
+npx firebase-tools init apphosting dataconnect storage
+npx firebase-tools deploy
 ```
 
 ## Routes
@@ -88,6 +85,8 @@ vercel --prod
 | `/about`, `/reviews`, `/blog`   | Info pages                      |
 | `/blog/[slug]`                  | Article detail                  |
 | `/contact`                      | Contact form                    |
+| `/admin`                        | Rob's private estimate review queue |
+| `/admin/login`                  | Admin login                     |
 | `/portal`                       | Customer portal (demo)          |
 | `/thank-you`                    | Post-submit success             |
 | `/sitemap.xml`, `/robots.txt`   | Auto-generated                  |
@@ -95,7 +94,8 @@ vercel --prod
 
 ## API routes
 
-- `POST /api/quote` — validates (Zod), writes to `leads`, emails customer + Rob
+- `POST /api/quote` — validates (Zod), writes to Firebase SQL, emails customer + Rob
+- `POST /api/quote/photos` — uploads quote photos to private Cloud Storage
 - `POST /api/contact` — validates, writes to `contacts`, emails Rob
 
 Both use a honeypot field (`website`) for bot protection and hash the submitter IP with SHA-256 for rate limiting without storing PII.
@@ -157,14 +157,15 @@ site/
 │   ├── data/                 # Typed content modules
 │   ├── pricing.ts            # Quote formula
 │   ├── validation.ts         # Zod schemas for API routes
-│   ├── supabase/server.ts    # DB client (service role)
+│   ├── firebase/             # Firebase Admin/Auth/Storage/SQL helpers
 │   ├── resend.ts             # Email sender
 │   ├── sms.ts                # Twilio stub
 │   ├── navigation.ts         # Legacy-page-id → URL mapper
 │   ├── email-templates.ts    # HTML for transactional emails
 │   └── track.ts              # Analytics event helper
 ├── public/img/               # Design images
-├── supabase/migrations/      # Postgres schema
+├── firebase/sql/             # Cloud SQL schema
+├── dataconnect/              # Firebase Data Connect schema + admin connector
 ├── tailwind.config.ts        # Design tokens
 ├── postcss.config.mjs
 └── next.config.mjs           # Rewrites `/painters-in-{city}-va` → `/locations/{city}`
@@ -174,9 +175,9 @@ site/
 
 - **Tailwind migration incomplete**: components in `components/design/DesignApp.jsx` still use inline React styles from the Claude Design export. The Tailwind config, tokens, and fonts are set up — individual components need to be ported page-by-page. Low-risk refactor, high surface area.
 - **No CMS yet**: content edits require a code change. Data modules are structured to accept a CMS swap (Payload recommended — see plan) without breaking pages.
-- **Twilio SMS stubbed**: `lib/sms.ts` is a no-op until A2P 10DLC registration clears (~2–4 weeks after Vercel deploy).
-- **PDF ingestion not wired**: `research/extract_estimate.py` works end-to-end on a single PDF but the batch ingestion + `historical_estimates` Supabase table population is Phase 7.
-- **Customer portal is demo-only**: `/portal` shows mock data. Magic-link auth via Supabase is Phase 3+.
+- **Twilio SMS stubbed**: `lib/sms.ts` is a no-op until A2P 10DLC registration clears.
+- **PDF ingestion not wired**: `research/extract_estimate.py` works end-to-end on a single PDF; importing historical estimates into Firebase SQL is a follow-up.
+- **Customer portal is demo-only**: `/portal` shows mock data. Firebase Auth customer access is a follow-up.
 
 ## Running verification
 
@@ -189,7 +190,7 @@ npm run build
 
 # End-to-end smoke test after deploy:
 # 1. Load / — hero renders
-# 2. Submit /quote with real contact info → new row in Supabase `leads` + email to Rob
+# 2. Submit /quote with real contact info → new row in Firebase SQL `leads` + email to Rob
 # 3. GET /sitemap.xml returns all 40+ URLs
 # 4. Google Rich Results test passes for /, /services/interior, /painters-in-reston-va
 # 5. Paste / URL in Slack → OG image renders

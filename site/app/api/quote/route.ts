@@ -1,20 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
-import crypto from "crypto";
 import { QuoteRequestSchema } from "@/lib/validation";
-import { supabaseAdmin } from "@/lib/supabase/server";
+import { createQuoteLead } from "@/lib/firebase/leads";
 import { sendEmail, LEAD_ALERT_EMAIL } from "@/lib/resend";
 import { customerQuoteConfirmation, robLeadAlert } from "@/lib/email-templates";
 import { sendSms, SMS_ALERT_NUMBER } from "@/lib/sms";
+import { hashIp } from "@/lib/request-ip";
 
 export const runtime = "nodejs";
-
-function hashIp(req: NextRequest): string {
-  const ip =
-    req.headers.get("x-forwarded-for")?.split(",")[0].trim() ||
-    req.headers.get("x-real-ip") ||
-    "unknown";
-  return crypto.createHash("sha256").update(ip).digest("hex").slice(0, 32);
-}
 
 export async function POST(req: NextRequest) {
   let body: unknown;
@@ -33,57 +25,18 @@ export async function POST(req: NextRequest) {
   }
   const data = parsed.data;
 
-  // Honeypot: any value in `website` = bot
   if (data.website && data.website.length > 0) {
-    return NextResponse.json({ ok: true, id: "honeypot" }); // pretend success
+    return NextResponse.json({ ok: true, id: "honeypot" });
   }
 
   const ip_hash = hashIp(req);
 
-  // Insert into Supabase
   try {
-    const { data: row, error } = await supabaseAdmin()
-      .from("leads")
-      .insert({
-        source: "quote_tool",
-        job_type: data.jobType,
-        address_line: data.addressLine,
-        city: data.city,
-        state: data.state,
-        zip: data.zip,
-        sqft: data.sqft,
-        rooms: data.rooms,
-        surfaces: data.surfaces,
-        add_ons: data.addOns,
-        condition: data.condition,
-        photos: data.photos,
-        first_name: data.firstName,
-        last_name: data.lastName,
-        email: data.email,
-        phone: data.phone,
-        preferred_window: data.preferredWindow,
-        quote_low: data.quoteLow,
-        quote_mid: data.quoteMid,
-        quote_high: data.quoteHigh,
-        quote_hours: data.quoteHours,
-        quote_days: data.quoteDays,
-        notes: data.notes,
-        utm: data.utm,
-        referer: data.referer,
-        user_agent: data.userAgent ?? req.headers.get("user-agent") ?? undefined,
-        ip_hash,
-      })
-      .select("id")
-      .single();
+    const leadId = await createQuoteLead(
+      { ...data, userAgent: data.userAgent ?? req.headers.get("user-agent") ?? undefined },
+      ip_hash,
+    );
 
-    if (error) {
-      console.error("supabase insert error", error);
-      return NextResponse.json({ ok: false, error: "db" }, { status: 500 });
-    }
-
-    const leadId = row?.id as string;
-
-    // Fire-and-forget notifications — don't block on them
     const customerEmail = customerQuoteConfirmation({
       firstName: data.firstName,
       jobType: data.jobType,
@@ -109,7 +62,6 @@ export async function POST(req: NextRequest) {
       leadId,
     });
 
-    // Send both emails in parallel; log (not throw) on failure
     await Promise.allSettled([
       sendEmail({
         to: data.email,

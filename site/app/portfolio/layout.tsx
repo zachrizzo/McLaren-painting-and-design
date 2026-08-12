@@ -1,11 +1,11 @@
-import type { Metadata } from "next";
+import { staticPageMeta } from "@/lib/seo/metadata";
 
-export const metadata: Metadata = {
-  title: "Painting portfolio — recent McLaren jobs in DMV",
+export const metadata = staticPageMeta({
+  title: "Painting portfolio — before and after project sets",
   description:
-    "Real photos from real McLaren jobs across Reston, McLean, Arlington, Fairfax, Vienna, Herndon, and Great Falls. Before, after, and the details.",
-  alternates: { canonical: "/portfolio" },
-};
+    "Representative before-and-after painting project sets across Reston, McLean, Arlington, Fairfax, Vienna, Herndon, and Great Falls. Before, after, and the details.",
+  canonical: "/portfolio",
+});
 
 export default function Layout({ children }: { children: React.ReactNode }) {
   return children;

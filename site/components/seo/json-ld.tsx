@@ -1,19 +1,57 @@
-import { BUSINESS } from "@/lib/data";
+import { ALL_REVIEWS, BUSINESS } from "@/lib/data";
 
 const BASE = process.env.NEXT_PUBLIC_SITE_URL || "https://mclarenpainting.com";
+const CONTEXT = "https://schema.org";
+const BUSINESS_ID = `${BASE}/#business`;
+const LOGO_URL = `${BASE}/img/logo-mclaren-transparent.png`;
 
-/**
- * Server component — emits one or more JSON-LD <script> tags for Schema.org structured data.
- * Use in the root layout for sitewide LocalBusiness, and in per-page layouts
- * for page-specific Service / FAQPage / Review / BreadcrumbList entries.
- */
-export function JsonLd({ data }: { data: Record<string, unknown> | Array<Record<string, unknown>> }) {
+const SERVICE_AREA_CITIES = [
+  "Reston",
+  "McLean",
+  "Arlington",
+  "Fairfax",
+  "Vienna",
+  "Herndon",
+  "Great Falls",
+  "Oakton",
+  "Falls Church",
+  "Tysons",
+];
+
+type JsonLdNode = Record<string, unknown>;
+
+function absUrl(path?: string) {
+  if (!path) return undefined;
+  if (path.startsWith("http")) return path;
+  return `${BASE}${path.startsWith("/") ? "" : "/"}${path}`;
+}
+
+function toIsoDate(input?: string) {
+  if (!input) return undefined;
+  const parsed = new Date(input);
+  return Number.isNaN(parsed.getTime()) ? undefined : parsed.toISOString().slice(0, 10);
+}
+
+const AGGREGATE_RATING = (() => {
+  const reviews = ALL_REVIEWS as Array<{ rating: number }>;
+  if (!reviews.length) return null;
+  const average = reviews.reduce((sum, r) => sum + r.rating, 0) / reviews.length;
+  return {
+    "@type": "AggregateRating",
+    ratingValue: average.toFixed(2),
+    reviewCount: String(reviews.length),
+    bestRating: "5",
+    worstRating: "1",
+  };
+})();
+
+export function JsonLd({ data }: { data: JsonLdNode | JsonLdNode[] }) {
   const entries = Array.isArray(data) ? data : [data];
   return (
     <>
-      {entries.map((entry, i) => (
+      {entries.map((entry, index) => (
         <script
-          key={i}
+          key={index}
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(entry) }}
         />
@@ -22,11 +60,24 @@ export function JsonLd({ data }: { data: Record<string, unknown> | Array<Record<
   );
 }
 
+export function websiteSchema() {
+  return {
+    "@context": CONTEXT,
+    "@type": "WebSite",
+    "@id": `${BASE}/#website`,
+    name: BUSINESS.name,
+    alternateName: BUSINESS.shortName,
+    url: BASE,
+    inLanguage: "en-US",
+    publisher: { "@id": BUSINESS_ID },
+  };
+}
+
 export function localBusinessSchema() {
   return {
-    "@context": "https://schema.org",
+    "@context": CONTEXT,
     "@type": "HomeAndConstructionBusiness",
-    "@id": `${BASE}/#business`,
+    "@id": BUSINESS_ID,
     name: BUSINESS.name,
     alternateName: BUSINESS.shortName,
     description: BUSINESS.tagline,
@@ -35,8 +86,8 @@ export function localBusinessSchema() {
     priceRange: "$$",
     email: BUSINESS.email,
     foundingDate: String(BUSINESS.foundedYear),
-    image: `${BASE}/img/logo-mclaren-transparent.png`,
-    logo: `${BASE}/img/logo-mclaren-transparent.png`,
+    image: LOGO_URL,
+    logo: LOGO_URL,
     address: {
       "@type": "PostalAddress",
       streetAddress: BUSINESS.address.street,
@@ -45,18 +96,7 @@ export function localBusinessSchema() {
       postalCode: BUSINESS.address.zip,
       addressCountry: "US",
     },
-    areaServed: [
-      "Reston",
-      "McLean",
-      "Arlington",
-      "Fairfax",
-      "Vienna",
-      "Herndon",
-      "Great Falls",
-      "Oakton",
-      "Falls Church",
-      "Tysons",
-    ].map((c) => ({ "@type": "City", name: c })),
+    areaServed: SERVICE_AREA_CITIES.map((name) => ({ "@type": "City", name })),
     openingHoursSpecification: [
       {
         "@type": "OpeningHoursSpecification",
@@ -79,24 +119,19 @@ export function localBusinessSchema() {
         identifier: BUSINESS.license,
       },
     ],
-    aggregateRating: {
-      "@type": "AggregateRating",
-      ratingValue: "4.9",
-      reviewCount: "127",
-      bestRating: "5",
-    },
+    ...(AGGREGATE_RATING && { aggregateRating: AGGREGATE_RATING }),
   };
 }
 
 export function breadcrumbSchema(items: Array<{ name: string; url: string }>) {
   return {
-    "@context": "https://schema.org",
+    "@context": CONTEXT,
     "@type": "BreadcrumbList",
-    itemListElement: items.map((item, i) => ({
+    itemListElement: items.map((item, index) => ({
       "@type": "ListItem",
-      position: i + 1,
+      position: index + 1,
       name: item.name,
-      item: item.url.startsWith("http") ? item.url : `${BASE}${item.url}`,
+      item: absUrl(item.url),
     })),
   };
 }
@@ -108,40 +143,43 @@ export function serviceSchema(opts: {
   description: string;
   minPrice?: number;
   maxPrice?: number;
+  url?: string;
+  areaServed?: JsonLdNode;
 }) {
+  const serviceUrl = absUrl(opts.url ?? `/services/${opts.slug}`);
+  const hasPriceRange = opts.minPrice !== undefined && opts.maxPrice !== undefined;
   return {
-    "@context": "https://schema.org",
+    "@context": CONTEXT,
     "@type": "Service",
-    "@id": `${BASE}/services/${opts.slug}#service`,
+    "@id": `${serviceUrl}#service`,
+    url: serviceUrl,
     serviceType: opts.serviceType,
     name: opts.name,
     description: opts.description,
-    provider: { "@id": `${BASE}/#business` },
-    areaServed: { "@type": "State", name: "Virginia" },
-    ...(opts.minPrice && opts.maxPrice
-      ? {
-          offers: {
-            "@type": "Offer",
-            priceSpecification: {
-              "@type": "PriceSpecification",
-              priceCurrency: "USD",
-              minPrice: String(opts.minPrice),
-              maxPrice: String(opts.maxPrice),
-            },
-          },
-        }
-      : {}),
+    provider: { "@id": BUSINESS_ID },
+    areaServed: opts.areaServed ?? { "@type": "State", name: "Virginia" },
+    ...(hasPriceRange && {
+      offers: {
+        "@type": "Offer",
+        priceSpecification: {
+          "@type": "PriceSpecification",
+          priceCurrency: "USD",
+          minPrice: String(opts.minPrice),
+          maxPrice: String(opts.maxPrice),
+        },
+      },
+    }),
   };
 }
 
-export function faqSchema(qa: Array<{ q: string; a: string }>) {
+export function faqSchema(questions: Array<{ q: string; a: string }>) {
   return {
-    "@context": "https://schema.org",
+    "@context": CONTEXT,
     "@type": "FAQPage",
-    mainEntity: qa.map((item) => ({
+    mainEntity: questions.map(({ q, a }) => ({
       "@type": "Question",
-      name: item.q,
-      acceptedAnswer: { "@type": "Answer", text: item.a },
+      name: q,
+      acceptedAnswer: { "@type": "Answer", text: a },
     })),
   };
 }
@@ -153,9 +191,9 @@ export function reviewSchema(opts: {
   datePublished?: string;
 }) {
   return {
-    "@context": "https://schema.org",
+    "@context": CONTEXT,
     "@type": "Review",
-    itemReviewed: { "@id": `${BASE}/#business` },
+    itemReviewed: { "@id": BUSINESS_ID },
     author: { "@type": "Person", name: opts.author },
     reviewBody: opts.body,
     reviewRating: {
@@ -163,7 +201,7 @@ export function reviewSchema(opts: {
       ratingValue: String(opts.rating),
       bestRating: "5",
     },
-    ...(opts.datePublished ? { datePublished: opts.datePublished } : {}),
+    ...(opts.datePublished && { datePublished: opts.datePublished }),
   };
 }
 
@@ -173,20 +211,24 @@ export function articleSchema(opts: {
   description: string;
   datePublished?: string;
   image?: string;
+  url?: string;
+  type?: "Article" | "BlogPosting";
 }) {
+  const isoDate = toIsoDate(opts.datePublished);
+  const pageUrl = absUrl(opts.url ?? `/blog/${opts.slug}`);
   return {
-    "@context": "https://schema.org",
-    "@type": "Article",
+    "@context": CONTEXT,
+    "@type": opts.type ?? "Article",
     headline: opts.title,
     description: opts.description,
-    image: opts.image ? (opts.image.startsWith("http") ? opts.image : `${BASE}${opts.image}`) : undefined,
-    datePublished: opts.datePublished,
+    image: absUrl(opts.image),
+    ...(isoDate && { datePublished: isoDate, dateModified: isoDate }),
     author: { "@type": "Organization", name: BUSINESS.name, url: BASE },
     publisher: {
       "@type": "Organization",
       name: BUSINESS.name,
-      logo: { "@type": "ImageObject", url: `${BASE}/img/logo-mclaren-transparent.png` },
+      logo: { "@type": "ImageObject", url: LOGO_URL },
     },
-    mainEntityOfPage: `${BASE}/blog/${opts.slug}`,
+    mainEntityOfPage: pageUrl,
   };
 }

@@ -1,0 +1,7 @@
+specVersion: "v1"
+serviceId: "mclaren-admin"
+location: "us-central1"
+schema:
+  source: "./schema"
+connectorDirs:
+  - "./admin"

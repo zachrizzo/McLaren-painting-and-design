@@ -1,0 +1,74 @@
+query ListLeads($status: String) @auth(level: USER) {
+  leads(
+    where: { status: { eq: $status } }
+    orderBy: { createdAt: DESC }
+    limit: 100
+  ) {
+    id
+    createdAt
+    firstName
+    lastName
+    email
+    phone
+    city
+    zip
+    jobType
+    status
+    photos
+    aiQuoteLow
+    aiQuoteMid
+    aiQuoteHigh
+    aiMethod
+    verifiedQuoteLow
+    verifiedQuoteMid
+    verifiedQuoteHigh
+    correctedQuoteLow
+    correctedQuoteMid
+    correctedQuoteHigh
+  }
+}
+
+query GetLead($id: UUID!) @auth(level: USER) {
+  lead(id: $id) {
+    id
+    createdAt
+    source
+    jobType
+    addressLine
+    city
+    state
+    zip
+    sqft
+    rooms
+    surfaces
+    addOns
+    condition
+    photos
+    firstName
+    lastName
+    email
+    phone
+    preferredWindow
+    quoteLow
+    quoteMid
+    quoteHigh
+    quoteHours
+    quoteDays
+    aiQuoteLow
+    aiQuoteMid
+    aiQuoteHigh
+    aiQuoteHours
+    aiQuoteDays
+    aiConfidence
+    aiMethod
+    correctedQuoteLow
+    correctedQuoteMid
+    correctedQuoteHigh
+    correctedQuoteNotes
+    correctedQuoteUpdatedAt
+    correctedQuoteUpdatedBy
+    notes
+    status
+    ownerNote
+  }
+}

@@ -1,17 +1,11 @@
 "use client";
 
 import React from "react";
-const { useState, useEffect, useRef, useMemo, useCallback, Fragment } = React;
+const { useState, useEffect, useRef, useMemo } = React;
 
-function useTweaks(defaults) { return [defaults, (_k, _v) => {}]; }
-function TweaksPanel() { return null; }
-function TweakSection() { return null; }
-function TweakRadio() { return null; }
-function TweakColor() { return null; }
-function TweakSelect() { return null; }
-function TweakToggle() { return null; }
-function TweakSlider() { return null; }
-function ChromeWindow({ children }) { return children; }
+// No-op shim for the (removed) live tweaks panel. Returns the static defaults
+// so consumers can keep destructuring without an extra branch.
+function useTweaks(defaults) { return [defaults, () => {}]; }
 
 
 // ============================================================
@@ -74,110 +68,103 @@ function injectGlobalAnimations() {
 // ─────────────────────────────────────────────────────────────
 // <Reveal> — scroll-triggered fade + rise
 // ─────────────────────────────────────────────────────────────
-function Reveal({ children, delay = 0, as = 'div', style = {}, once = true, threshold = 0.15, ...rest }) {
+function Reveal({ children, delay = 0 }) {
   const ref = React.useRef(null);
   const [shown, setShown] = React.useState(false);
   React.useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const io = new IntersectionObserver(([e]) => {
-      if (e.isIntersecting) {
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) {
         setShown(true);
-        if (once) io.disconnect();
-      } else if (!once) {
-        setShown(false);
+        observer.disconnect();
       }
-    }, { threshold });
-    io.observe(el);
-    return () => io.disconnect();
-  }, [once, threshold]);
-  const Tag = as;
+    }, { threshold: 0.15 });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
   return (
-    <Tag ref={ref} className={`mcl-reveal ${shown ? 'in' : ''}`} style={{ transitionDelay: `${delay}ms`, ...style }} {...rest}>
+    <div ref={ref} className={`mcl-reveal ${shown ? 'in' : ''}`} style={{ transitionDelay: `${delay}ms` }}>
       {children}
-    </Tag>
+    </div>
   );
 }
 
 // ─────────────────────────────────────────────────────────────
 // <CountUp> — animates number 0 → value when first visible
 // ─────────────────────────────────────────────────────────────
-function CountUp({ value, duration = 1400, format = (n) => n.toLocaleString(), suffix = '', prefix = '', style = {}, decimals = 0 }) {
+function CountUp({ value, duration = 1400, format = (n) => n.toLocaleString(), suffix = '', decimals = 0 }) {
   const ref = React.useRef(null);
-  const [n, setN] = React.useState(0);
+  const [displayValue, setDisplayValue] = React.useState(0);
   const startedRef = React.useRef(false);
+  const rafRef = React.useRef(0);
   React.useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const io = new IntersectionObserver(([e]) => {
-      if (e.isIntersecting && !startedRef.current) {
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting && !startedRef.current) {
         startedRef.current = true;
-        const t0 = performance.now();
-        const step = (t) => {
-          const p = Math.min(1, (t - t0) / duration);
+        const startTime = performance.now();
+        const step = (now) => {
+          const progress = Math.min(1, (now - startTime) / duration);
           // easeOutCubic
-          const eased = 1 - Math.pow(1 - p, 3);
-          const v = eased * value;
-          setN(decimals ? Number(v.toFixed(decimals)) : Math.round(v));
-          if (p < 1) requestAnimationFrame(step);
-          else setN(value);
+          const eased = 1 - Math.pow(1 - progress, 3);
+          const current = eased * value;
+          setDisplayValue(decimals ? Number(current.toFixed(decimals)) : Math.round(current));
+          if (progress < 1) rafRef.current = requestAnimationFrame(step);
+          else setDisplayValue(value);
         };
-        requestAnimationFrame(step);
-        io.disconnect();
+        rafRef.current = requestAnimationFrame(step);
+        observer.disconnect();
       }
     }, { threshold: 0.4 });
-    io.observe(el);
-    return () => io.disconnect();
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+    };
   }, [value, duration, decimals]);
-  return <span ref={ref} style={{ fontFeatureSettings: '"tnum"', ...style }}>{prefix}{decimals ? n.toFixed(decimals) : format(n)}{suffix}</span>;
+  return <span ref={ref} style={{ fontFeatureSettings: '"tnum"' }}>{decimals ? displayValue.toFixed(decimals) : format(displayValue)}{suffix}</span>;
 }
 
 // ─────────────────────────────────────────────────────────────
 // <Rotator> — crossfades through items[]; returns children via render prop
 // ─────────────────────────────────────────────────────────────
-function Rotator({ items, interval = 2600, render, reserveWidth = true, style = {} }) {
-  const [i, setI] = React.useState(0);
+function Rotator({ items, interval = 2600, render }) {
+  const [activeIndex, setActiveIndex] = React.useState(0);
   const [fading, setFading] = React.useState(false);
   React.useEffect(() => {
-    const id = setInterval(() => {
+    let fadeTimeoutId;
+    const intervalId = setInterval(() => {
       setFading(true);
-      setTimeout(() => {
-        setI((x) => (x + 1) % items.length);
+      fadeTimeoutId = setTimeout(() => {
+        setActiveIndex((prev) => (prev + 1) % items.length);
         setFading(false);
       }, 260);
     }, interval);
-    return () => clearInterval(id);
+    return () => {
+      clearInterval(intervalId);
+      if (fadeTimeoutId) clearTimeout(fadeTimeoutId);
+    };
   }, [items.length, interval]);
-  const current = render ? render(items[i], i) : items[i];
-  if (!reserveWidth) {
-    return (
-      <span style={{
-        display: 'inline-block',
-        opacity: fading ? 0 : 1,
-        transform: fading ? 'translateY(8px)' : 'translateY(0)',
-        transition: 'opacity .26s ease, transform .26s ease',
-        ...style,
-      }}>
-        {current}
-      </span>
-    );
-  }
   // Reserve width: stack all items; invisible longest sets the box size.
   return (
-    <span style={{ display: 'inline-grid', verticalAlign: 'baseline', ...style }}>
-      {items.map((it, idx) => {
-        const el = render ? render(it, idx) : it;
-        const isActive = idx === i;
+    <span style={{ display: 'inline-grid', verticalAlign: 'baseline' }}>
+      {items.map((item, idx) => {
+        const rendered = render ? render(item, idx) : item;
+        const isActive = idx === activeIndex;
+        let opacity = 0;
+        if (isActive) opacity = fading ? 0 : 1;
         return (
           <span key={idx} style={{
             gridArea: '1 / 1',
-            opacity: isActive ? (fading ? 0 : 1) : 0,
+            opacity,
             transform: isActive && !fading ? 'translateY(0)' : 'translateY(8px)',
             transition: 'opacity .26s ease, transform .26s ease',
             pointerEvents: isActive ? 'auto' : 'none',
             whiteSpace: 'nowrap',
           }}>
-            {el}
+            {rendered}
           </span>
         );
       })}
@@ -188,22 +175,23 @@ function Rotator({ items, interval = 2600, render, reserveWidth = true, style = 
 // ─────────────────────────────────────────────────────────────
 // <WordStagger> — splits string into words, each rises in sequence
 // ─────────────────────────────────────────────────────────────
-function WordStagger({ text, delay = 0, perWord = 70, style = {} }) {
+function WordStagger({ text, delay = 0 }) {
   const words = text.split(' ');
+  const PER_WORD_MS = 70;
   return (
-    <span style={style}>
-      {words.map((w, i) => (
-        <React.Fragment key={i}>
+    <span>
+      {words.map((word, idx) => (
+        <React.Fragment key={idx}>
           <span style={{ display: 'inline-block', overflow: 'hidden', paddingBottom: '.06em', verticalAlign: 'bottom' }}>
             <span style={{
               display: 'inline-block',
               animation: `mclWordRise .9s cubic-bezier(.2,.7,.2,1) both`,
-              animationDelay: `${delay + i * perWord}ms`,
+              animationDelay: `${delay + idx * PER_WORD_MS}ms`,
             }}>
-              {w}
+              {word}
             </span>
           </span>
-          {i < words.length - 1 ? ' ' : ''}
+          {idx < words.length - 1 ? ' ' : ''}
         </React.Fragment>
       ))}
     </span>
@@ -213,11 +201,11 @@ function WordStagger({ text, delay = 0, perWord = 70, style = {} }) {
 // ─────────────────────────────────────────────────────────────
 // <Marquee> — infinite horizontal scroll of children list
 // ─────────────────────────────────────────────────────────────
-function Marquee({ items, speed = 40, accent, style = {}, separator = '·' }) {
+function Marquee({ items, speed = 40, accent }) {
   // duplicate list for seamless loop
   const doubled = [...items, ...items];
   return (
-    <div style={{ overflow: 'hidden', width: '100%', ...style }}>
+    <div style={{ overflow: 'hidden', width: '100%' }}>
       <div style={{
         display: 'flex',
         gap: 40,
@@ -230,10 +218,10 @@ function Marquee({ items, speed = 40, accent, style = {}, separator = '·' }) {
         textTransform: 'uppercase',
         fontWeight: 500,
       }}>
-        {doubled.map((item, i) => (
-          <span key={i} style={{ display: 'flex', alignItems: 'center', gap: 40, color: 'inherit' }}>
+        {doubled.map((item, idx) => (
+          <span key={idx} style={{ display: 'flex', alignItems: 'center', gap: 40, color: 'inherit' }}>
             <span>{item}</span>
-            <span style={{ color: accent || 'currentColor', opacity: .6 }}>{separator}</span>
+            <span style={{ color: accent || 'currentColor', opacity: .6 }}>·</span>
           </span>
         ))}
       </div>
@@ -265,7 +253,11 @@ function Eyebrow({ accent, children, style = {} }) {
 function SectionTitle({ accent, eyebrow, title, italic, align = 'left', maxWidth, children }) {
   // Accepts both the new (eyebrow/title/italic props) and old (children) shapes.
   return (
-    <div style={{ textAlign: align, maxWidth: maxWidth || 'none', marginInline: align === 'center' ? 'auto' : 0 }}>
+    <div style={{
+      textAlign: align,
+      maxWidth: maxWidth || 'none',
+      marginInline: align === 'center' ? 'auto' : 0,
+    }}>
       {eyebrow && <Eyebrow accent={accent}>{eyebrow}</Eyebrow>}
       {(title || italic) && (
         <h2 style={{
@@ -320,7 +312,12 @@ function PageHeader({ eyebrow, title, italic, sub, accent }) {
 function CTAStrip({ accent, onNav }) {
   return (
     <section style={{ padding: '80px 40px 100px', background: '#FAF9F4', borderTop: '1px solid rgba(10,37,64,.08)' }}>
-      <div style={{ maxWidth: 1280, margin: '0 auto', background: '#0A2540', color: '#FAFAFA', borderRadius: 16, padding: '64px 56px', display: 'grid', gridTemplateColumns: '1.3fr auto', gap: 40, alignItems: 'center' }}>
+      <div style={{
+        maxWidth: 1280, margin: '0 auto',
+        background: '#0A2540', color: '#FAFAFA',
+        borderRadius: 16, padding: '64px 56px',
+        display: 'grid', gridTemplateColumns: '1.3fr auto', gap: 40, alignItems: 'center',
+      }}>
         <div>
           <div style={{ fontFamily: 'Inter, sans-serif', fontSize: 11, letterSpacing: '.18em', textTransform: 'uppercase', color: accent, fontWeight: 600, marginBottom: 18 }}>Ready when you are</div>
           <div style={{ fontFamily: 'Fraunces, serif', fontSize: 'clamp(36px, 4.5vw, 56px)', fontWeight: 300, letterSpacing: '-.02em', lineHeight: 1 }}>
@@ -363,21 +360,28 @@ function FAQBlock({ items, faq, accent }) {
           </p>
         </div>
         <div>
-          {list.map(([q, a], i) => (
-            <div key={i} style={{ borderTop: i === 0 ? '1px solid rgba(10,37,64,.12)' : 0, borderBottom: '1px solid rgba(10,37,64,.12)', fontFamily: 'Inter, sans-serif' }}>
-              <button onClick={() => setOpen(open === i ? -1 : i)} style={{
-                width: '100%', padding: '22px 0', background: 'transparent', border: 0, cursor: 'pointer',
-                display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 20,
-                fontFamily: 'Fraunces, serif', fontSize: 22, fontWeight: 400, color: '#0A2540', letterSpacing: '-.01em', textAlign: 'left',
+          {list.map(([q, a], i) => {
+            const isOpen = open === i;
+            return (
+              <div key={i} style={{
+                borderTop: i === 0 ? '1px solid rgba(10,37,64,.12)' : 0,
+                borderBottom: '1px solid rgba(10,37,64,.12)',
+                fontFamily: 'Inter, sans-serif',
               }}>
-                <span>{q}</span>
-                <span style={{ fontSize: 24, color: accent, transform: open === i ? 'rotate(45deg)' : 'none', transition: 'transform .2s', fontWeight: 300 }}>+</span>
-              </button>
-              {open === i && (
-                <div style={{ paddingBottom: 22, fontSize: 15, lineHeight: 1.7, color: 'rgba(10,37,64,.75)', maxWidth: 680 }}>{a}</div>
-              )}
-            </div>
-          ))}
+                <button onClick={() => setOpen(isOpen ? -1 : i)} style={{
+                  width: '100%', padding: '22px 0', background: 'transparent', border: 0, cursor: 'pointer',
+                  display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 20,
+                  fontFamily: 'Fraunces, serif', fontSize: 22, fontWeight: 400, color: '#0A2540', letterSpacing: '-.01em', textAlign: 'left',
+                }}>
+                  <span>{q}</span>
+                  <span style={{ fontSize: 24, color: accent, transform: isOpen ? 'rotate(45deg)' : 'none', transition: 'transform .2s', fontWeight: 300 }}>+</span>
+                </button>
+                {isOpen && (
+                  <div style={{ paddingBottom: 22, fontSize: 15, lineHeight: 1.7, color: 'rgba(10,37,64,.75)', maxWidth: 680 }}>{a}</div>
+                )}
+              </div>
+            );
+          })}
         </div>
       </div>
     </section>
@@ -432,6 +436,12 @@ function Icon({ name, size = 20, stroke = 1.5, color = 'currentColor' }) {
   return <svg {...common}>{paths[name]}</svg>;
 }
 
+function mediaSrc(src) {
+  if (!src) return src;
+  if (/^(https?:|data:|\/)/.test(src)) return src;
+  return `/${src}`;
+}
+
 // Real-photo component (also used as fallback when no src)
 function Photo({ src, alt = '', tag, label, children, ratio = '4/3', style = {}, objectPosition = 'center' }) {
   return (
@@ -440,7 +450,7 @@ function Photo({ src, alt = '', tag, label, children, ratio = '4/3', style = {},
       background: '#E8E2D2', boxShadow: 'inset 0 0 0 1px rgba(10,37,64,.04)',
       ...style,
     }}>
-      {src && <img src={src} alt={alt} style={{ width: '100%', height: '100%', objectFit: 'cover', objectPosition, display: 'block' }} />}
+      {src && <img src={mediaSrc(src)} alt={alt} style={{ width: '100%', height: '100%', objectFit: 'cover', objectPosition, display: 'block' }} />}
       {tag && (
         <div style={{
           position: 'absolute', top: 14, left: 14, zIndex: 2,
@@ -463,7 +473,7 @@ function Photo({ src, alt = '', tag, label, children, ratio = '4/3', style = {},
   );
 }
 
-// Painterly swatch used as image placeholder
+// Painterly fallback used for upload slots and any missing image source.
 function PaintSwatch({ label, tone = 'warm', tag, children, ratio = '4/3', style = {} }) {
   const tones = {
     warm:    ['#D4A373', '#BC6C25', '#E9C46A'],
@@ -514,56 +524,221 @@ function PaintSwatch({ label, tone = 'warm', tag, children, ratio = '4/3', style
   );
 }
 
+let beforeAfterAnimationSeed = 0;
+
 // Before/After real-photo split (still supports tones as fallback)
 function BeforeAfter({ srcA, srcB, toneA = 'stone', toneB = 'navy', city, job, ratio = '4/3' }) {
   const [pos, setPos] = useState(55);
   const ref = useRef(null);
   const dragging = useRef(false);
+  const dragMoved = useRef(false);
+  const dragStart = useRef({ x: 0, y: 0 });
+  const hasAnimated = useRef(false);
+  const animationCompleted = useRef(false);
+  const userInteracted = useRef(false);
+  const animationSettings = useRef(null);
 
-  const onMove = (e) => {
-    if (!dragging.current || !ref.current) return;
-    const r = ref.current.getBoundingClientRect();
-    const x = (e.touches ? e.touches[0].clientX : e.clientX) - r.left;
-    setPos(Math.max(4, Math.min(96, (x / r.width) * 100)));
-  };
+  if (!animationSettings.current) {
+    const id = beforeAfterAnimationSeed++;
+    animationSettings.current = {
+      delay: 450 + (id % 6) * 220,
+      duration: 3200 + (id % 5) * 220,
+      min: 18 + (id % 3) * 2,
+      max: 82 - (id % 4) * 2,
+      rest: 55,
+    };
+  }
 
   useEffect(() => {
-    const up = () => { dragging.current = false; };
-    window.addEventListener('mouseup', up);
-    window.addEventListener('touchend', up);
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('touchmove', onMove);
+    const element = ref.current;
+    if (!element) return undefined;
+
+    let checkTimer = 0;
+    let intervalTimer = 0;
+    let cancelled = false;
+    let listening = false;
+
+    const ease = (value) => (1 - Math.cos(value * Math.PI)) / 2;
+    const lerp = (from, to, amount) => from + (to - from) * amount;
+    const sweepValue = (progress) => {
+      const { min, max, rest } = animationSettings.current;
+      if (progress < 0.34) return lerp(rest, max, ease(progress / 0.34));
+      if (progress < 0.72) return lerp(max, min, ease((progress - 0.34) / 0.38));
+      return lerp(min, rest, ease((progress - 0.72) / 0.28));
+    };
+
+    const runOnce = () => {
+      if (hasAnimated.current || userInteracted.current || cancelled) return;
+      hasAnimated.current = true;
+      const { delay, duration, rest } = animationSettings.current;
+      const start = performance.now() + delay;
+
+      intervalTimer = window.setInterval(() => {
+        if (cancelled || dragging.current || userInteracted.current) {
+          window.clearInterval(intervalTimer);
+          return;
+        }
+
+        const now = performance.now();
+        if (now < start) return;
+
+        const progress = Math.min(1, (now - start) / duration);
+        setPos(sweepValue(progress));
+
+        if (progress >= 1) {
+          window.clearInterval(intervalTimer);
+          animationCompleted.current = true;
+          setPos(rest);
+        }
+      }, 40);
+    };
+
+    const removeViewportListeners = () => {
+      if (!listening) return;
+      window.removeEventListener('scroll', checkInView);
+      window.removeEventListener('resize', checkInView);
+      listening = false;
+    };
+
+    const isInView = () => {
+      const rect = element.getBoundingClientRect();
+      if (!rect.width || !rect.height) return false;
+      const visibleHeight = Math.max(0, Math.min(rect.bottom, window.innerHeight) - Math.max(rect.top, 0));
+      const visibleWidth = Math.max(0, Math.min(rect.right, window.innerWidth) - Math.max(rect.left, 0));
+      return visibleHeight / rect.height >= 0.35 && visibleWidth / rect.width >= 0.5;
+    };
+
+    function checkInView() {
+      const visible = isInView();
+      if (cancelled || hasAnimated.current || userInteracted.current || !visible) return;
+      removeViewportListeners();
+      if (checkTimer) window.clearInterval(checkTimer);
+      runOnce();
+    }
+
+    listening = true;
+    window.addEventListener('scroll', checkInView, { passive: true });
+    window.addEventListener('resize', checkInView);
+    checkTimer = window.setInterval(checkInView, 240);
+    checkInView();
+
     return () => {
-      window.removeEventListener('mouseup', up);
-      window.removeEventListener('touchend', up);
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('touchmove', onMove);
+      cancelled = true;
+      removeViewportListeners();
+      if (checkTimer) window.clearInterval(checkTimer);
+      if (intervalTimer) window.clearInterval(intervalTimer);
+      if (hasAnimated.current && !animationCompleted.current && !userInteracted.current) {
+        hasAnimated.current = false;
+      }
     };
   }, []);
+
+  const updateFromClientX = (clientX) => {
+    if (!ref.current) return;
+    const rect = ref.current.getBoundingClientRect();
+    const offsetX = clientX - rect.left;
+    setPos(Math.max(2, Math.min(98, (offsetX / rect.width) * 100)));
+  };
+
+  const startDrag = (event) => {
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    dragging.current = true;
+    dragMoved.current = false;
+    userInteracted.current = true;
+    dragStart.current = { x: event.clientX, y: event.clientY };
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+    updateFromClientX(event.clientX);
+  };
+
+  const moveDrag = (event) => {
+    if (!dragging.current) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const dx = Math.abs(event.clientX - dragStart.current.x);
+    const dy = Math.abs(event.clientY - dragStart.current.y);
+    if (dx > 3 || dy > 3) dragMoved.current = true;
+    updateFromClientX(event.clientX);
+  };
+
+  const stopDrag = (event) => {
+    if (!dragging.current) return;
+    event.preventDefault();
+    event.stopPropagation();
+    dragging.current = false;
+    event.currentTarget.releasePointerCapture?.(event.pointerId);
+  };
+
+  const onKeyDown = (event) => {
+    const step = event.shiftKey ? 10 : 5;
+    if (event.key === 'ArrowLeft') {
+      event.preventDefault();
+      event.stopPropagation();
+      userInteracted.current = true;
+      setPos((value) => Math.max(2, value - step));
+    }
+    if (event.key === 'ArrowRight') {
+      event.preventDefault();
+      event.stopPropagation();
+      userInteracted.current = true;
+      setPos((value) => Math.min(98, value + step));
+    }
+    if (event.key === 'Home') {
+      event.preventDefault();
+      event.stopPropagation();
+      userInteracted.current = true;
+      setPos(2);
+    }
+    if (event.key === 'End') {
+      event.preventDefault();
+      event.stopPropagation();
+      userInteracted.current = true;
+      setPos(98);
+    }
+  };
+
+  const eatClick = (event) => {
+    event.stopPropagation();
+    if (dragMoved.current) event.preventDefault();
+  };
 
   return (
     <div ref={ref} style={{
       position: 'relative', aspectRatio: ratio, borderRadius: 14, overflow: 'hidden',
-      cursor: 'ew-resize', userSelect: 'none',
+      cursor: 'ew-resize', userSelect: 'none', touchAction: 'none',
     }}
-      onMouseDown={(e) => { dragging.current = true; onMove(e); }}
-      onTouchStart={(e) => { dragging.current = true; onMove(e); }}
+      role="slider"
+      tabIndex={0}
+      aria-label={`${city || 'Project'} before and after comparison`}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={Math.round(pos)}
+      aria-valuetext={`${Math.round(pos)} percent before, ${100 - Math.round(pos)} percent after`}
+      onPointerDown={startDrag}
+      onPointerMove={moveDrag}
+      onPointerUp={stopDrag}
+      onPointerCancel={stopDrag}
+      onLostPointerCapture={() => { dragging.current = false; }}
+      onClickCapture={eatClick}
+      onDoubleClick={(e) => e.stopPropagation()}
+      onKeyDown={onKeyDown}
     >
       {srcA ? (
         <>
-          <img src={srcA} alt="Before" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', filter: 'saturate(.6) brightness(.92)' }} />
+          <img src={mediaSrc(srcA)} alt="Before" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', filter: 'saturate(.6) brightness(.92)' }} />
           <div style={{ position: 'absolute', top: 14, left: 14, fontSize: 10, letterSpacing: '.14em', textTransform: 'uppercase', color: '#fff', background: 'rgba(10,37,64,.7)', padding: '5px 10px', borderRadius: 999, backdropFilter: 'blur(6px)', fontWeight: 500, zIndex: 2 }}>Before</div>
         </>
       ) : <PaintSwatch tone={toneA} tag="BEFORE" style={{ position: 'absolute', inset: 0, aspectRatio: 'auto', width: '100%', height: '100%', borderRadius: 0 }} />}
-      <div style={{ position: 'absolute', inset: 0, clipPath: `inset(0 0 0 ${pos}%)` }}>
+      <div className="mcl-ba-after-layer" style={{ position: 'absolute', inset: 0, clipPath: `inset(0 0 0 ${pos}%)` }}>
         {srcB ? (
           <>
-            <img src={srcB} alt="After" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }} />
+            <img src={mediaSrc(srcB)} alt="After" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }} />
             <div style={{ position: 'absolute', top: 14, right: 14, fontSize: 10, letterSpacing: '.14em', textTransform: 'uppercase', color: '#fff', background: 'rgba(10,37,64,.85)', padding: '5px 10px', borderRadius: 999, fontWeight: 500, zIndex: 2 }}>After</div>
           </>
         ) : <PaintSwatch tone={toneB} tag="AFTER" style={{ position: 'absolute', inset: 0, aspectRatio: 'auto', width: '100%', height: '100%', borderRadius: 0 }} />}
       </div>
-      <div style={{
+      <div className="mcl-ba-divider" style={{
         position: 'absolute', top: 0, bottom: 0, left: `${pos}%`, width: 2,
         background: '#FAFAFA', transform: 'translateX(-1px)', pointerEvents: 'none',
         boxShadow: '0 0 12px rgba(0,0,0,.3)',
@@ -629,16 +804,19 @@ function Nav({ page, onNav, accent }) {
           <img src="/img/logo-mclaren-transparent.png" alt="McLaren Painting & Design" style={{ height: 34, width: 'auto', objectFit: 'contain', display: 'block' }} />
         </button>
         <div style={{ display: 'flex', alignItems: 'center', gap: 22, fontFamily: 'Inter, sans-serif', fontSize: 14, flexShrink: 0 }}>
-          {items.map((i) => (
-            <button key={i.id} onClick={() => onNav(i.id)} style={{
-              background: 'transparent', border: 0, cursor: 'pointer', padding: '6px 0',
-              color: page === i.id ? '#0A2540' : 'rgba(10,37,64,.65)',
-              fontWeight: page === i.id ? 500 : 400,
-              borderBottom: page === i.id ? `1.5px solid ${accent}` : '1.5px solid transparent',
-              fontFamily: 'inherit', fontSize: 'inherit',
-              whiteSpace: 'nowrap',
-            }}>{i.label}</button>
-          ))}
+          {items.map((i) => {
+            const isActive = page === i.id;
+            return (
+              <button key={i.id} onClick={() => onNav(i.id)} style={{
+                background: 'transparent', border: 0, cursor: 'pointer', padding: '6px 0',
+                color: isActive ? '#0A2540' : 'rgba(10,37,64,.65)',
+                fontWeight: isActive ? 500 : 400,
+                borderBottom: `1.5px solid ${isActive ? accent : 'transparent'}`,
+                fontFamily: 'inherit', fontSize: 'inherit',
+                whiteSpace: 'nowrap',
+              }}>{i.label}</button>
+            );
+          })}
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, fontFamily: 'Inter, sans-serif', flexShrink: 0 }}>
           <a href="tel:7035872670" style={{
@@ -1023,19 +1201,19 @@ function HowItWorks({ accent, onNav }) {
           </h2>
         </div>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 1, background: 'rgba(10,37,64,.1)' }}>
-          {steps.map((s, i) => (
-            <div key={s.n} style={{ background: '#FAF9F4', padding: 40, fontFamily: 'Inter, sans-serif' }}>
+          {steps.map((step) => (
+            <div key={step.n} style={{ background: '#FAF9F4', padding: 40, fontFamily: 'Inter, sans-serif' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 40 }}>
-                <div style={{ fontFamily: 'Fraunces, serif', fontSize: 48, color: accent, fontWeight: 300, letterSpacing: '-.02em', lineHeight: 1 }}>{s.n}</div>
+                <div style={{ fontFamily: 'Fraunces, serif', fontSize: 48, color: accent, fontWeight: 300, letterSpacing: '-.02em', lineHeight: 1 }}>{step.n}</div>
                 <div style={{ fontSize: 11, letterSpacing: '.12em', textTransform: 'uppercase', color: 'rgba(10,37,64,.55)', padding: '4px 10px', border: '1px solid rgba(10,37,64,.15)', borderRadius: 999 }}>
-                  {s.time}
+                  {step.time}
                 </div>
               </div>
               <h3 style={{ fontFamily: 'Fraunces, serif', fontSize: 26, color: '#0A2540', fontWeight: 400, letterSpacing: '-.01em', margin: 0, marginBottom: 14 }}>
-                {s.title}
+                {step.title}
               </h3>
               <p style={{ fontSize: 15, lineHeight: 1.6, color: 'rgba(10,37,64,.72)', margin: 0 }}>
-                {s.body}
+                {step.body}
               </p>
             </div>
           ))}
@@ -1060,12 +1238,12 @@ function HowItWorks({ accent, onNav }) {
 // ─────────────────────────────────────────────────────────────────────────────
 
 const PORTFOLIO = [
-  { src: 'img/painter-blue-wall.png', pos: '50% 40%', city: 'McLean, VA', job: 'Living room repaint, slate blue', days: '2 days', price: '$3.4K – $4.1K', type: 'Interior' },
-  { src: 'img/crew-exterior-ladder.png', pos: '50% 50%', city: 'Great Falls, VA', job: 'Exterior + trim refresh', days: '5 days', price: '$18.4K – $22.1K', type: 'Exterior' },
-  { src: 'img/painter-ceiling-patch.png', pos: '50% 30%', city: 'Arlington, VA', job: 'Ceiling patch + full repaint', days: '4 days', price: '$6.8K – $8.2K', type: 'Interior' },
-  { src: 'img/crew-three-exterior.png', pos: '50% 55%', city: 'Reston, VA', job: 'Full exterior, 4,200 sqft', days: '5 days', price: '$18.4K – $22.1K', type: 'Exterior' },
-  { src: 'img/portrait-roller.png', pos: '50% 30%', city: 'Vienna, VA', job: 'Interior bedroom + hallway', days: '3 days', price: '$4.1K – $5.2K', type: 'Interior' },
-  { src: 'img/painter-blue-wall.png', pos: '50% 70%', city: 'Herndon, VA', job: 'Feature wall, primary bedroom', days: '2 days', price: '$3.4K – $4.1K', type: 'Interior' },
+  { src: 'img/projects/mclean-blue-after.jpg', before: 'img/projects/mclean-blue-before.jpg', after: 'img/projects/mclean-blue-after.jpg', pos: '50% 50%', city: 'McLean, VA', job: 'Living room repaint, slate blue', days: '2 days', price: '$3.4K – $4.1K', type: 'Interior' },
+  { src: 'img/projects/gf-exterior-after.jpg', before: 'img/projects/gf-exterior-before.jpg', after: 'img/projects/gf-exterior-after.jpg', pos: '50% 50%', city: 'Great Falls, VA', job: 'Exterior + trim refresh', days: '5 days', price: '$18.4K – $22.1K', type: 'Exterior' },
+  { src: 'img/projects/arl-ceiling-after.jpg', before: 'img/projects/arl-ceiling-before.jpg', after: 'img/projects/arl-ceiling-after.jpg', pos: '50% 50%', city: 'Arlington, VA', job: 'Ceiling patch + full repaint', days: '4 days', price: '$6.8K – $8.2K', type: 'Interior' },
+  { src: 'img/projects/reston-hq-after.jpg', before: 'img/projects/reston-hq-before.jpg', after: 'img/projects/reston-hq-after.jpg', pos: '50% 50%', city: 'Reston, VA', job: 'Full exterior, 4,200 sqft', days: '5 days', price: '$18.4K – $22.1K', type: 'Exterior' },
+  { src: 'img/projects/vienna-bed-after.jpg', before: 'img/projects/vienna-bed-before.jpg', after: 'img/projects/vienna-bed-after.jpg', pos: '50% 50%', city: 'Vienna, VA', job: 'Interior bedroom + hallway', days: '3 days', price: '$4.1K – $5.2K', type: 'Interior' },
+  { src: 'img/projects/herndon-feat-after.jpg', before: 'img/projects/herndon-feat-before.jpg', after: 'img/projects/herndon-feat-after.jpg', pos: '50% 50%', city: 'Herndon, VA', job: 'Feature wall, primary bedroom', days: '2 days', price: '$3.4K – $4.1K', type: 'Interior' },
 ];
 
 function PortfolioStrip({ accent, onNav }) {
@@ -1077,7 +1255,7 @@ function PortfolioStrip({ accent, onNav }) {
             Recent work
           </div>
           <h2 style={{ fontFamily: 'Fraunces, serif', fontWeight: 300, fontSize: 'clamp(36px, 4.5vw, 56px)', lineHeight: 1.02, letterSpacing: '-.02em', color: '#0A2540', margin: 0, maxWidth: 720 }}>
-            Six homes. Six <span style={{ fontStyle: 'italic' }}>neighborhoods.</span> No subcontractors, no stock photos.
+            Six homes. Six <span style={{ fontStyle: 'italic' }}>before-and-afters.</span> One crew standard.
           </h2>
         </div>
         <button onClick={() => onNav('portfolio')} style={{
@@ -1091,7 +1269,7 @@ function PortfolioStrip({ accent, onNav }) {
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(12, 1fr)', gap: 16, padding: '0 40px', maxWidth: 1280, margin: '0 auto' }}>
-        {PORTFOLIO.map((p, i) => {
+        {PORTFOLIO.map((project, idx) => {
           const spans = [
             { col: 'span 5', ratio: '4/5' },
             { col: 'span 4', ratio: '4/5' },
@@ -1099,18 +1277,22 @@ function PortfolioStrip({ accent, onNav }) {
             { col: 'span 4', ratio: '1/1' },
             { col: 'span 4', ratio: '1/1' },
             { col: 'span 4', ratio: '1/1' },
-          ][i];
+          ][idx];
           return (
-            <div key={i} style={{ gridColumn: spans.col, cursor: 'pointer' }}>
-              <Photo src={p.src} objectPosition={p.pos} ratio={spans.ratio} label={`${p.city} · ${p.job}`} style={{ borderRadius: 14 }} />
+            <div key={idx} style={{ gridColumn: spans.col, cursor: 'pointer' }}>
+              {project.before && project.after ? (
+                <BeforeAfter srcA={project.before} srcB={project.after} ratio={spans.ratio} />
+              ) : (
+                <Photo src={project.src} objectPosition={project.pos} ratio={spans.ratio} label={`${project.city} · ${project.job}`} style={{ borderRadius: 14 }} />
+              )}
               <div style={{ paddingTop: 14, display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', fontFamily: 'Inter, sans-serif' }}>
                 <div>
-                  <div style={{ fontSize: 10, letterSpacing: '.12em', textTransform: 'uppercase', color: accent, fontWeight: 500 }}>{p.type}</div>
-                  <div style={{ fontSize: 15, color: '#0A2540', fontWeight: 500, marginTop: 2 }}>{p.city}</div>
+                  <div style={{ fontSize: 10, letterSpacing: '.12em', textTransform: 'uppercase', color: accent, fontWeight: 500 }}>{project.type}</div>
+                  <div style={{ fontSize: 15, color: '#0A2540', fontWeight: 500, marginTop: 2 }}>{project.city}</div>
                 </div>
                 <div style={{ textAlign: 'right', fontSize: 12, color: 'rgba(10,37,64,.6)' }}>
-                  <div>{p.days}</div>
-                  <div style={{ color: '#0A2540', fontWeight: 500, marginTop: 2 }}>{p.price}</div>
+                  <div>{project.days}</div>
+                  <div style={{ color: '#0A2540', fontWeight: 500, marginTop: 2 }}>{project.price}</div>
                 </div>
               </div>
             </div>
@@ -1677,9 +1859,10 @@ function Footer({ accent }) {
 // ─────────────────────────────────────────────────────────────────────────────
 
 function Homepage({ heroVariant, accent, onNav }) {
+  const sectionProps = { accent, onNav };
   return (
     <>
-      <Hero variant={heroVariant} accent={accent} onNav={onNav} />
+      <Hero variant={heroVariant} {...sectionProps} />
       <TrustBar accent={accent} />
       <div style={{ background: '#0A2540', color: '#FAFAFA', padding: '18px 0', borderTop: '1px solid rgba(255,255,255,.08)' }}>
         <Marquee
@@ -1688,7 +1871,7 @@ function Homepage({ heroVariant, accent, onNav }) {
           items={[
             'Painting, done right',
             'On time, every time',
-            `20 years in Northern Virginia`,
+            '20 years in Northern Virginia',
             'W-2 employees, zero subcontractors',
             'Licensed DPOR #2705179336',
             'Insured through Nationwide',
@@ -1697,11 +1880,11 @@ function Homepage({ heroVariant, accent, onNav }) {
           ]}
         />
       </div>
-      <Reveal delay={0}><HowItWorks accent={accent} onNav={onNav} /></Reveal>
-      <Reveal delay={0}><PortfolioStrip accent={accent} onNav={onNav} /></Reveal>
-      <Reveal delay={0}><Reviews accent={accent} onNav={onNav} /></Reveal>
-      <Reveal delay={0}><ServiceArea accent={accent} onNav={onNav} /></Reveal>
-      <Reveal delay={0}><FinalCTA accent={accent} onNav={onNav} /></Reveal>
+      <Reveal><HowItWorks {...sectionProps} /></Reveal>
+      <Reveal><PortfolioStrip {...sectionProps} /></Reveal>
+      <Reveal><Reviews {...sectionProps} /></Reveal>
+      <Reveal><ServiceArea {...sectionProps} /></Reveal>
+      <Reveal><FinalCTA {...sectionProps} /></Reveal>
     </>
   );
 }
@@ -1723,10 +1906,48 @@ const WAGE_BY_ZIP_PREFIX = {
   '328': 48, '327': 48, '348': 50, // Orlando (future)
   '850': 52, '851': 52, '853': 52, // Phoenix (future)
 };
+const DEFAULT_WAGE = 60;
+const ZIP_PREFIX_LEN = 3;
 
 function wageForZip(zip) {
-  if (!zip || zip.length < 3) return 60;
-  return WAGE_BY_ZIP_PREFIX[zip.slice(0, 3)] || 60;
+  if (!zip || zip.length < ZIP_PREFIX_LEN) return DEFAULT_WAGE;
+  return WAGE_BY_ZIP_PREFIX[zip.slice(0, ZIP_PREFIX_LEN)] || DEFAULT_WAGE;
+}
+
+// Pricing constants — production rates (sqft or lin-ft per crew-hour) and
+// per-unit hour budgets that turn scope into labor hours.
+const SQFT_PER_HOUR_WALLS = 175;
+const SQFT_PER_HOUR_CEILINGS = 115;
+const LINFT_PER_HOUR_TRIM = 25;
+const HOURS_PER_DOOR = 4;
+const HOURS_PER_WINDOW = 2.3;
+const COATS = 2;
+
+// Prep is a fraction of wall sqft; better-condition walls need less prep.
+// Threshold is `>=`, so non-integer slider values still bucket correctly.
+const PREP_FACTOR_GOOD = 0.01;     // condition >= 4
+const PREP_FACTOR_AVERAGE = 0.03;  // condition >= 3
+const PREP_FACTOR_ROUGH = 0.06;    // condition <= 2
+
+// Cost composition.
+const MATERIALS_PER_SQFT = 0.35;
+const OVERHEAD_RATE = 0.25; // applied to labor + materials
+const PROFIT_RATE = 0.20;   // applied to labor + materials + overhead
+const RANGE_SPREAD = 0.15;  // ± around the midpoint for low/high
+const QUOTE_ROUND_STEP = 50;
+const HOURS_PER_CREW_DAY = 24;
+
+// Exterior add-on: assumed window count when "windows" is toggled on.
+const ASSUMED_EXTERIOR_WINDOWS = 18;
+
+function prepFactorFor(condition) {
+  if (condition >= 4) return PREP_FACTOR_GOOD;
+  if (condition >= 3) return PREP_FACTOR_AVERAGE;
+  return PREP_FACTOR_ROUGH;
+}
+
+function roundTo(value, step) {
+  return Math.round(value / step) * step;
 }
 
 function estimateQuote({ job, rooms, surfaces, addOns, condition, wageRate }) {
@@ -1749,38 +1970,35 @@ function estimateQuote({ job, rooms, surfaces, addOns, condition, wageRate }) {
       wall_sqft += s.sqft;
       trim_ft += s.trimFt || 0;
     });
-    window_count = addOns.windows ? 18 : 0;
+    window_count = addOns.windows ? ASSUMED_EXTERIOR_WINDOWS : 0;
   } else if (job === 'commercial') {
-    wall_sqft = 8000;
+    wall_sqft = 8000; // placeholder until on-site walkthrough
   } else if (job === 'deck') {
     wall_sqft = 600;
   } else if (job === 'repair') {
     wall_sqft = 300;
   }
 
-  const coats = 2;
-  const prepFactor = condition >= 4 ? 0.01 : condition >= 3 ? 0.03 : 0.06;
-
-  const walls_hours = (wall_sqft / 175) * coats;
-  const ceiling_hours = (ceiling_sqft / 115) * coats;
-  const trim_hours = trim_ft / 25;
-  const door_hours = door_count * 4;
-  const window_hours = window_count * 2.3;
-  const prep_hours = wall_sqft * prepFactor;
+  const walls_hours = (wall_sqft / SQFT_PER_HOUR_WALLS) * COATS;
+  const ceiling_hours = (ceiling_sqft / SQFT_PER_HOUR_CEILINGS) * COATS;
+  const trim_hours = trim_ft / LINFT_PER_HOUR_TRIM;
+  const door_hours = door_count * HOURS_PER_DOOR;
+  const window_hours = window_count * HOURS_PER_WINDOW;
+  const prep_hours = wall_sqft * prepFactorFor(condition);
 
   const total_hours = walls_hours + ceiling_hours + trim_hours + door_hours + window_hours + prep_hours;
   const labor_cost = total_hours * wageRate;
-  const materials = wall_sqft * 0.35;
-  const overhead = (labor_cost + materials) * 0.25;
-  const profit = (labor_cost + materials + overhead) * 0.20;
+  const materials = wall_sqft * MATERIALS_PER_SQFT;
+  const overhead = (labor_cost + materials) * OVERHEAD_RATE;
+  const profit = (labor_cost + materials + overhead) * PROFIT_RATE;
   const total = labor_cost + materials + overhead + profit;
 
   return {
-    low: Math.round(total * 0.85 / 50) * 50,
-    high: Math.round(total * 1.15 / 50) * 50,
-    mid: Math.round(total / 50) * 50,
+    low: roundTo(total * (1 - RANGE_SPREAD), QUOTE_ROUND_STEP),
+    high: roundTo(total * (1 + RANGE_SPREAD), QUOTE_ROUND_STEP),
+    mid: roundTo(total, QUOTE_ROUND_STEP),
     hours: Math.round(total_hours),
-    days: Math.max(1, Math.ceil(total_hours / 24)),
+    days: Math.max(1, Math.ceil(total_hours / HOURS_PER_CREW_DAY)),
     breakdown: {
       labor: Math.round(labor_cost),
       materials: Math.round(materials),
@@ -2008,8 +2226,62 @@ function Step2Address({ address, onChange, accent }) {
   );
 }
 
+// Scale a room preset by a count so its sqft/lin-ft/door totals reflect the
+// number of rooms of that type in the project.
+function scaleRoom(preset, count) {
+  return {
+    ...preset,
+    count,
+    wallSqft: preset.wallSqft * count,
+    ceilingSqft: preset.ceilingSqft * count,
+    trimFt: preset.trimFt * count,
+    doors: preset.doors * count,
+  };
+}
+
+// Square checkbox-style toggle button used for Step 3 add-ons.
+function AddOnToggle({ label, on, onClick, accent, padding = '14px 14px', fontSize = 13 }) {
+  return (
+    <button onClick={onClick} style={{
+      padding, cursor: 'pointer',
+      background: on ? 'rgba(10,37,64,.03)' : '#fff',
+      border: `1.5px solid ${on ? accent : 'rgba(10,37,64,.1)'}`,
+      borderRadius: 2, fontFamily: 'inherit',
+      display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+      fontSize, color: '#0A2540', fontWeight: 500,
+    }}>
+      {label}
+      <div style={{
+        width: 18, height: 18, borderRadius: 2,
+        border: `1.5px solid ${on ? accent : 'rgba(10,37,64,.2)'}`,
+        background: on ? accent : 'transparent',
+        display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff',
+      }}>
+        {on && <Icon name="check" size={11} stroke={3} />}
+      </div>
+    </button>
+  );
+}
+
 function Step3Scope({ job, scope, onChange, accent }) {
+  const toggleAddOn = (key) => onChange({ ...scope, addOns: { ...scope.addOns, [key]: !scope.addOns[key] } });
+
   if (job === 'interior') {
+    const setRoomCount = (preset, count) => onChange({
+      ...scope,
+      rooms: scope.rooms.map((sr) => sr.id === preset.id ? scaleRoom(preset, count) : sr),
+    });
+    const toggleRoom = (preset) => {
+      const exists = scope.rooms.some((sr) => sr.id === preset.id);
+      onChange({
+        ...scope,
+        rooms: exists
+          ? scope.rooms.filter((sr) => sr.id !== preset.id)
+          : [...scope.rooms, scaleRoom(preset, 1)],
+      });
+    };
+    const stepperBtn = { width: 22, height: 22, border: '1px solid rgba(10,37,64,.2)', background: '#fff', cursor: 'pointer', borderRadius: 2, color: '#0A2540', fontSize: 14, lineHeight: 1 };
+
     return (
       <div>
         <div style={{ fontFamily: 'Inter, sans-serif', fontSize: 14, color: 'rgba(10,37,64,.7)', marginBottom: 20 }}>
@@ -2020,34 +2292,26 @@ function Step3Scope({ job, scope, onChange, accent }) {
             const active = scope.rooms.some((sr) => sr.id === r.id);
             const count = scope.rooms.find((sr) => sr.id === r.id)?.count || 0;
             return (
-              <div key={r.id} style={{
+              <div key={r.id} onClick={() => toggleRoom(r)} style={{
                 padding: '18px 14px', cursor: 'pointer',
                 background: active ? 'rgba(10,37,64,.03)' : '#fff',
                 border: `1.5px solid ${active ? accent : 'rgba(10,37,64,.1)'}`,
                 borderRadius: 2, fontFamily: 'Inter, sans-serif', position: 'relative',
-              }}
-                onClick={() => {
-                  const exists = scope.rooms.find((sr) => sr.id === r.id);
-                  if (exists) onChange({ ...scope, rooms: scope.rooms.filter((sr) => sr.id !== r.id) });
-                  else onChange({ ...scope, rooms: [...scope.rooms, { ...r, count: 1 }] });
-                }}
-              >
+              }}>
                 <div style={{ fontSize: 28, marginBottom: 10 }}>{r.icon}</div>
                 <div style={{ fontSize: 13, color: '#0A2540', fontWeight: 500 }}>{r.label}</div>
                 {active && (
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 12 }} onClick={(e) => e.stopPropagation()}>
-                    <button onClick={() => {
-                      const newCount = Math.max(1, count - 1);
-                      onChange({ ...scope, rooms: scope.rooms.map((sr) => sr.id === r.id ? { ...sr, count: newCount, wallSqft: r.wallSqft * newCount, ceilingSqft: r.ceilingSqft * newCount, trimFt: r.trimFt * newCount, doors: r.doors * newCount } : sr) });
-                    }} style={{ width: 22, height: 22, border: '1px solid rgba(10,37,64,.2)', background: '#fff', cursor: 'pointer', borderRadius: 2, color: '#0A2540', fontSize: 14, lineHeight: 1 }}>–</button>
+                    <button onClick={() => setRoomCount(r, Math.max(1, count - 1))} style={stepperBtn}>–</button>
                     <div style={{ fontSize: 13, fontWeight: 500, color: '#0A2540', minWidth: 16, textAlign: 'center' }}>{count}</div>
-                    <button onClick={() => {
-                      const newCount = count + 1;
-                      onChange({ ...scope, rooms: scope.rooms.map((sr) => sr.id === r.id ? { ...sr, count: newCount, wallSqft: r.wallSqft * newCount, ceilingSqft: r.ceilingSqft * newCount, trimFt: r.trimFt * newCount, doors: r.doors * newCount } : sr) });
-                    }} style={{ width: 22, height: 22, border: '1px solid rgba(10,37,64,.2)', background: '#fff', cursor: 'pointer', borderRadius: 2, color: '#0A2540', fontSize: 14, lineHeight: 1 }}>+</button>
+                    <button onClick={() => setRoomCount(r, count + 1)} style={stepperBtn}>+</button>
                   </div>
                 )}
-                {active && <div style={{ position: 'absolute', top: 10, right: 10, width: 18, height: 18, borderRadius: '50%', background: accent, color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Icon name="check" size={11} stroke={3} /></div>}
+                {active && (
+                  <div style={{ position: 'absolute', top: 10, right: 10, width: 18, height: 18, borderRadius: '50%', background: accent, color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                    <Icon name="check" size={11} stroke={3} />
+                  </div>
+                )}
               </div>
             );
           })}
@@ -2063,27 +2327,9 @@ function Step3Scope({ job, scope, onChange, accent }) {
               ['trim', 'Trim & baseboard'],
               ['doors', 'Doors & frames'],
               ['cabinets', 'Cabinets (kitchen/bath)'],
-            ].map(([k, l]) => {
-              const on = scope.addOns[k];
-              return (
-                <button key={k} onClick={() => onChange({ ...scope, addOns: { ...scope.addOns, [k]: !on } })} style={{
-                  padding: '14px 14px', cursor: 'pointer',
-                  background: on ? 'rgba(10,37,64,.03)' : '#fff',
-                  border: `1.5px solid ${on ? accent : 'rgba(10,37,64,.1)'}`,
-                  borderRadius: 2, fontFamily: 'inherit',
-                  display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-                  fontSize: 13, color: '#0A2540', fontWeight: 500,
-                }}>
-                  {l}
-                  <div style={{
-                    width: 18, height: 18, borderRadius: 2,
-                    border: `1.5px solid ${on ? accent : 'rgba(10,37,64,.2)'}`,
-                    background: on ? accent : 'transparent',
-                    display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff',
-                  }}>{on && <Icon name="check" size={11} stroke={3} />}</div>
-                </button>
-              );
-            })}
+            ].map(([key, label]) => (
+              <AddOnToggle key={key} label={label} on={!!scope.addOns[key]} onClick={() => toggleAddOn(key)} accent={accent} />
+            ))}
           </div>
         </div>
       </div>
@@ -2091,6 +2337,16 @@ function Step3Scope({ job, scope, onChange, accent }) {
   }
 
   if (job === 'exterior') {
+    const toggleSurface = (surface) => {
+      const on = scope.surfaces.some((ss) => ss.id === surface.id);
+      onChange({
+        ...scope,
+        surfaces: on
+          ? scope.surfaces.filter((ss) => ss.id !== surface.id)
+          : [...scope.surfaces, surface],
+      });
+    };
+
     return (
       <div>
         <div style={{ fontFamily: 'Inter, sans-serif', fontSize: 14, color: 'rgba(10,37,64,.7)', marginBottom: 20 }}>
@@ -2100,46 +2356,30 @@ function Step3Scope({ job, scope, onChange, accent }) {
           {SURFACE_PRESETS.map((s) => {
             const on = scope.surfaces.some((ss) => ss.id === s.id);
             return (
-              <button key={s.id} onClick={() => {
-                if (on) onChange({ ...scope, surfaces: scope.surfaces.filter((ss) => ss.id !== s.id) });
-                else onChange({ ...scope, surfaces: [...scope.surfaces, s] });
-              }} style={{
+              <button key={s.id} onClick={() => toggleSurface(s)} style={{
                 padding: '20px', cursor: 'pointer', textAlign: 'left',
                 background: on ? 'rgba(10,37,64,.03)' : '#fff',
                 border: `1.5px solid ${on ? accent : 'rgba(10,37,64,.1)'}`,
                 borderRadius: 2, fontFamily: 'Inter, sans-serif',
               }}>
                 <div style={{ fontSize: 15, color: '#0A2540', fontWeight: 500 }}>{s.label}</div>
-                <div style={{ fontSize: 12, color: 'rgba(10,37,64,.55)', marginTop: 4 }}>~{s.sqft || s.trimFt} {s.sqft ? 'sq ft' : 'lin ft'}</div>
-              </button>
-            );
-          })}
-        </div>
-        <div style={{ marginTop: 24, display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 10, fontFamily: 'Inter, sans-serif' }}>
-          {[['windows', 'Window frames'], ['powerwash', 'Power wash first']].map(([k, l]) => {
-            const on = scope.addOns[k];
-            return (
-              <button key={k} onClick={() => onChange({ ...scope, addOns: { ...scope.addOns, [k]: !on } })} style={{
-                padding: '14px 16px', cursor: 'pointer',
-                background: on ? 'rgba(10,37,64,.03)' : '#fff',
-                border: `1.5px solid ${on ? accent : 'rgba(10,37,64,.1)'}`,
-                borderRadius: 2, fontFamily: 'inherit',
-                display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-                fontSize: 14, color: '#0A2540', fontWeight: 500,
-              }}>
-                {l}
-                <div style={{ width: 18, height: 18, borderRadius: 2, border: `1.5px solid ${on ? accent : 'rgba(10,37,64,.2)'}`, background: on ? accent : 'transparent', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff' }}>
-                  {on && <Icon name="check" size={11} stroke={3} />}
+                <div style={{ fontSize: 12, color: 'rgba(10,37,64,.55)', marginTop: 4 }}>
+                  ~{s.sqft || s.trimFt} {s.sqft ? 'sq ft' : 'lin ft'}
                 </div>
               </button>
             );
           })}
         </div>
+        <div style={{ marginTop: 24, display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 10, fontFamily: 'Inter, sans-serif' }}>
+          {[['windows', 'Window frames'], ['powerwash', 'Power wash first']].map(([key, label]) => (
+            <AddOnToggle key={key} label={label} on={!!scope.addOns[key]} onClick={() => toggleAddOn(key)} accent={accent} padding="14px 16px" fontSize={14} />
+          ))}
+        </div>
       </div>
     );
   }
 
-  // default for commercial/deck/repair
+  // commercial / deck / repair — free-form notes for on-site follow-up.
   return (
     <div style={{ fontFamily: 'Inter, sans-serif' }}>
       <div style={{ fontSize: 14, color: 'rgba(10,37,64,.7)', marginBottom: 20 }}>
@@ -2159,15 +2399,62 @@ function Step3Scope({ job, scope, onChange, accent }) {
   );
 }
 
-function Step4Condition({ condition, photos, onConditionChange, onPhotosChange, accent }) {
-  const labels = ['Rough', 'Needs work', 'Average', 'Good', 'Pristine'];
-  const descs = [
-    'Cracks, peeling paint, moisture damage, major repairs needed',
-    'Patches, nail holes, some peeling — prep-heavy',
-    'Normal wear, minor patching, standard prep',
-    'Recent paint, minimal prep required',
-    'New construction or almost-perfect walls',
-  ];
+// Slot-keyed swatch tones for the photo upload placeholders.
+const PHOTO_SLOT_TONES = ['stone', 'warm', 'sage', 'clay'];
+const MAX_PHOTOS = PHOTO_SLOT_TONES.length;
+
+const CONDITION_LABELS = ['Rough', 'Needs work', 'Average', 'Good', 'Pristine'];
+const CONDITION_DESCS = [
+  'Cracks, peeling paint, moisture damage, major repairs needed',
+  'Patches, nail holes, some peeling — prep-heavy',
+  'Normal wear, minor patching, standard prep',
+  'Recent paint, minimal prep required',
+  'New construction or almost-perfect walls',
+];
+
+function Step4Condition({ condition, photos, onConditionChange, onPhotosChange, onPhotoUploadBusyChange, accent }) {
+  // Slider goes 1..5; convert to 0..1 for the gradient fill.
+  const fillPct = ((condition - 1) / 4) * 100;
+  const [uploadingSlot, setUploadingSlot] = useState(null);
+  const [uploadError, setUploadError] = useState('');
+
+  const removePhoto = (i) => {
+    onPhotosChange(photos.filter((_, j) => j !== i));
+    setUploadError('');
+  };
+
+  const uploadPhoto = async (i, file) => {
+    if (!file) return;
+    setUploadingSlot(i);
+    setUploadError('');
+    onPhotoUploadBusyChange?.(true);
+
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+
+      const res = await fetch('/api/quote/photos', {
+        method: 'POST',
+        body: formData,
+      });
+      const json = await res.json().catch(() => ({}));
+
+      if (!res.ok || !json.ok) {
+        throw new Error(json.error || 'upload_failed');
+      }
+
+      const nextPhotos = [...photos];
+      nextPhotos[i] = { ...json.photo, previewUrl: json.previewUrl };
+      onPhotosChange(nextPhotos.filter(Boolean).slice(0, MAX_PHOTOS));
+    } catch (e) {
+      console.error('Photo upload failed', e);
+      setUploadError('That photo did not upload. Try a JPEG, PNG, WebP, HEIC, or HEIF under 8MB.');
+    } finally {
+      setUploadingSlot(null);
+      onPhotoUploadBusyChange?.(false);
+    }
+  };
+
   return (
     <div>
       <div style={{ fontFamily: 'Inter, sans-serif', fontSize: 14, color: 'rgba(10,37,64,.7)', marginBottom: 28 }}>
@@ -2181,7 +2468,7 @@ function Step4Condition({ condition, photos, onConditionChange, onPhotosChange, 
         <input type="range" min={1} max={5} value={condition} onChange={(e) => onConditionChange(Number(e.target.value))}
           style={{
             width: '100%', height: 6, appearance: 'none', WebkitAppearance: 'none',
-            background: `linear-gradient(to right, ${accent} 0%, ${accent} ${((condition - 1) / 4) * 100}%, rgba(10,37,64,.1) ${((condition - 1) / 4) * 100}%, rgba(10,37,64,.1) 100%)`,
+            background: `linear-gradient(to right, ${accent} 0%, ${accent} ${fillPct}%, rgba(10,37,64,.1) ${fillPct}%, rgba(10,37,64,.1) 100%)`,
             borderRadius: 3, outline: 'none',
           }}
         />
@@ -2190,9 +2477,12 @@ function Step4Condition({ condition, photos, onConditionChange, onPhotosChange, 
           input[type=range]::-moz-range-thumb { width: 24px; height: 24px; border-radius: 50%; background: #fff; border: 2px solid ${accent}; box-shadow: 0 2px 8px rgba(10,37,64,.15); cursor: pointer; }
         `}</style>
         <div style={{ display: 'flex', justifyContent: 'space-between', fontFamily: 'Inter, sans-serif', fontSize: 11, color: 'rgba(10,37,64,.4)', marginTop: 10, fontFeatureSettings: '"tnum"' }}>
-          {[1, 2, 3, 4, 5].map((n) => (
-            <span key={n} style={{ color: n === condition ? accent : 'rgba(10,37,64,.4)', fontWeight: n === condition ? 600 : 400 }}>{n}</span>
-          ))}
+          {[1, 2, 3, 4, 5].map((n) => {
+            const selected = n === condition;
+            return (
+              <span key={n} style={{ color: selected ? accent : 'rgba(10,37,64,.4)', fontWeight: selected ? 600 : 400 }}>{n}</span>
+            );
+          })}
         </div>
       </div>
 
@@ -2201,94 +2491,116 @@ function Step4Condition({ condition, photos, onConditionChange, onPhotosChange, 
         borderLeft: `3px solid ${accent}`, fontFamily: 'Inter, sans-serif', marginBottom: 32,
       }}>
         <div style={{ fontFamily: 'Fraunces, serif', fontSize: 22, color: '#0A2540', fontWeight: 400, letterSpacing: '-.01em' }}>
-          {labels[condition - 1]}
+          {CONDITION_LABELS[condition - 1]}
         </div>
-        <div style={{ fontSize: 13, color: 'rgba(10,37,64,.65)', marginTop: 4 }}>{descs[condition - 1]}</div>
+        <div style={{ fontSize: 13, color: 'rgba(10,37,64,.65)', marginTop: 4 }}>{CONDITION_DESCS[condition - 1]}</div>
       </div>
 
       <div>
         <div style={{ fontFamily: 'Inter, sans-serif', fontSize: 13, color: 'rgba(10,37,64,.65)', fontWeight: 500, marginBottom: 12 }}>
           Upload photos (optional — tightens the range)
         </div>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 10 }}>
-          {[0, 1, 2, 3].map((i) => {
+        <div style={{ display: 'grid', gridTemplateColumns: `repeat(${MAX_PHOTOS}, 1fr)`, gap: 10 }}>
+          {PHOTO_SLOT_TONES.map((_, i) => {
             const photo = photos[i];
+            const uploading = uploadingSlot === i;
             return (
-              <button key={i} onClick={() => {
-                const newPhotos = [...photos];
-                newPhotos[i] = newPhotos[i] ? null : { tone: ['stone', 'warm', 'sage', 'clay'][i] };
-                onPhotosChange(newPhotos.filter(Boolean).concat(Array(4 - newPhotos.filter(Boolean).length).fill(null)).slice(0, 4).filter(Boolean));
-                onPhotosChange(photos[i] ? photos.filter((_, j) => j !== i) : [...photos, { tone: ['stone', 'warm', 'sage', 'clay'][i] }].slice(0, 4));
-              }} style={{
-                padding: 0, cursor: 'pointer', aspectRatio: '1',
+              <label key={i} style={{
+                padding: 0, cursor: uploading ? 'wait' : 'pointer', aspectRatio: '1',
                 background: 'rgba(10,37,64,.03)',
                 border: `1.5px dashed rgba(10,37,64,.2)`,
                 borderRadius: 2, fontFamily: 'Inter, sans-serif',
                 color: 'rgba(10,37,64,.55)', fontSize: 11,
                 display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column',
-                gap: 6, overflow: 'hidden',
+                gap: 6, overflow: 'hidden', position: 'relative',
               }}>
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,image/heic,image/heif"
+                  disabled={uploading}
+                  onChange={(e) => uploadPhoto(i, e.target.files?.[0])}
+                  style={{ display: 'none' }}
+                />
                 {photo ? (
-                  <PaintSwatch tone={photo.tone} ratio="1" style={{ width: '100%', height: '100%' }} />
+                  <>
+                    {photo.previewUrl ? (
+                      <img src={photo.previewUrl} alt={`Uploaded project photo ${i + 1}`} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                    ) : (
+                      <PaintSwatch tone={PHOTO_SLOT_TONES[i]} ratio="1" style={{ width: '100%', height: '100%' }} />
+                    )}
+                    <button type="button" onClick={(e) => { e.preventDefault(); removePhoto(i); }} style={{
+                      position: 'absolute', top: 6, right: 6, width: 22, height: 22,
+                      border: '1px solid rgba(255,255,255,.75)', borderRadius: 999,
+                      background: 'rgba(10,37,64,.75)', color: '#fff', cursor: 'pointer',
+                      fontSize: 14, lineHeight: '18px',
+                    }}>×</button>
+                  </>
                 ) : (
                   <>
-                    <div style={{ fontSize: 24 }}>＋</div>
-                    Photo {i + 1}
+                    <div style={{ fontSize: 24 }}>{uploading ? '…' : '＋'}</div>
+                    {uploading ? 'Uploading' : `Photo ${i + 1}`}
                   </>
                 )}
-              </button>
+              </label>
             );
           })}
         </div>
+        {uploadError && (
+          <div style={{ marginTop: 10, fontFamily: 'Inter, sans-serif', fontSize: 12, color: '#B42318' }}>
+            {uploadError}
+          </div>
+        )}
       </div>
     </div>
   );
 }
 
+// Single label + text input row, used throughout Step 5.
+function ContactField({ label, value, onChange, type = 'text', placeholder }) {
+  return (
+    <div>
+      <label style={{ fontSize: 13, color: 'rgba(10,37,64,.65)', fontWeight: 500 }}>{label}</label>
+      <input
+        type={type}
+        value={value || ''}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
+        style={{ width: '100%', marginTop: 8, padding: '14px 16px', fontSize: 15, border: '1.5px solid rgba(10,37,64,.12)', borderRadius: 2, outline: 'none', color: '#0A2540', fontFamily: 'inherit' }}
+      />
+    </div>
+  );
+}
+
+const TIMING_WINDOWS = ['ASAP', 'Within 2 weeks', 'Within a month', '2–3 months out', 'Just exploring'];
+
 function Step5Contact({ contact, onChange, accent }) {
-  const windows = ['ASAP', 'Within 2 weeks', 'Within a month', '2–3 months out', 'Just exploring'];
+  const setField = (key) => (val) => onChange({ ...contact, [key]: val });
+
   return (
     <div style={{ display: 'grid', gap: 16, fontFamily: 'Inter, sans-serif' }}>
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-        <div>
-          <label style={{ fontSize: 13, color: 'rgba(10,37,64,.65)', fontWeight: 500 }}>First name</label>
-          <input value={contact.firstName || ''} onChange={(e) => onChange({ ...contact, firstName: e.target.value })}
-            style={{ width: '100%', marginTop: 8, padding: '14px 16px', fontSize: 15, border: '1.5px solid rgba(10,37,64,.12)', borderRadius: 2, outline: 'none', color: '#0A2540', fontFamily: 'inherit' }}
-          />
-        </div>
-        <div>
-          <label style={{ fontSize: 13, color: 'rgba(10,37,64,.65)', fontWeight: 500 }}>Last name</label>
-          <input value={contact.lastName || ''} onChange={(e) => onChange({ ...contact, lastName: e.target.value })}
-            style={{ width: '100%', marginTop: 8, padding: '14px 16px', fontSize: 15, border: '1.5px solid rgba(10,37,64,.12)', borderRadius: 2, outline: 'none', color: '#0A2540', fontFamily: 'inherit' }}
-          />
-        </div>
+        <ContactField label="First name" value={contact.firstName} onChange={setField('firstName')} />
+        <ContactField label="Last name" value={contact.lastName} onChange={setField('lastName')} />
       </div>
+      <ContactField label="Email" type="email" placeholder="you@email.com" value={contact.email} onChange={setField('email')} />
+      <ContactField label="Phone (we'll text, not spam)" type="tel" placeholder="703-" value={contact.phone} onChange={setField('phone')} />
       <div>
-        <label style={{ fontSize: 13, color: 'rgba(10,37,64,.65)', fontWeight: 500 }}>Email</label>
-        <input type="email" value={contact.email || ''} onChange={(e) => onChange({ ...contact, email: e.target.value })}
-          placeholder="you@email.com"
-          style={{ width: '100%', marginTop: 8, padding: '14px 16px', fontSize: 15, border: '1.5px solid rgba(10,37,64,.12)', borderRadius: 2, outline: 'none', color: '#0A2540', fontFamily: 'inherit' }}
-        />
-      </div>
-      <div>
-        <label style={{ fontSize: 13, color: 'rgba(10,37,64,.65)', fontWeight: 500 }}>Phone (we'll text, not spam)</label>
-        <input type="tel" value={contact.phone || ''} onChange={(e) => onChange({ ...contact, phone: e.target.value })}
-          placeholder="703-"
-          style={{ width: '100%', marginTop: 8, padding: '14px 16px', fontSize: 15, border: '1.5px solid rgba(10,37,64,.12)', borderRadius: 2, outline: 'none', color: '#0A2540', fontFamily: 'inherit' }}
-        />
-      </div>
-      <div>
-        <label style={{ fontSize: 13, color: 'rgba(10,37,64,.65)', fontWeight: 500, marginBottom: 10, display: 'block' }}>When do you want the work done?</label>
+        <label style={{ fontSize: 13, color: 'rgba(10,37,64,.65)', fontWeight: 500, marginBottom: 10, display: 'block' }}>
+          When do you want the work done?
+        </label>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          {windows.map((w) => (
-            <button key={w} onClick={() => onChange({ ...contact, window: w })} style={{
-              padding: '10px 16px', cursor: 'pointer', fontFamily: 'inherit', fontSize: 13, fontWeight: 500,
-              background: contact.window === w ? '#0A2540' : '#fff',
-              color: contact.window === w ? '#fff' : '#0A2540',
-              border: `1.5px solid ${contact.window === w ? '#0A2540' : 'rgba(10,37,64,.12)'}`,
-              borderRadius: 2,
-            }}>{w}</button>
-          ))}
+          {TIMING_WINDOWS.map((w) => {
+            const selected = contact.window === w;
+            return (
+              <button key={w} onClick={() => onChange({ ...contact, window: w })} style={{
+                padding: '10px 16px', cursor: 'pointer', fontFamily: 'inherit', fontSize: 13, fontWeight: 500,
+                background: selected ? '#0A2540' : '#fff',
+                color: selected ? '#fff' : '#0A2540',
+                border: `1.5px solid ${selected ? '#0A2540' : 'rgba(10,37,64,.12)'}`,
+                borderRadius: 2,
+              }}>{w}</button>
+            );
+          })}
         </div>
       </div>
       <div style={{ marginTop: 8, padding: '14px 16px', background: 'rgba(10,37,64,.03)', borderRadius: 2, display: 'flex', gap: 10, alignItems: 'flex-start' }}>
@@ -2423,23 +2735,39 @@ function QuoteTool({ initialJob, initialZip, accent, onNav }) {
   const [scope, setScope] = useState({ rooms: [], surfaces: [], addOns: {}, notes: '' });
   const [condition, setCondition] = useState(3);
   const [photos, setPhotos] = useState([]);
+  const [photoUploadBusy, setPhotoUploadBusy] = useState(false);
   const [contact, setContact] = useState({ firstName: '', lastName: '', email: '', phone: '', window: '' });
 
   const zip = (address.city && address.city.match(/\d{5}/)?.[0]) || initialZip || '20191';
   const wageRate = wageForZip(zip);
   const quote = useMemo(() => estimateQuote({ job, rooms: scope.rooms, surfaces: scope.surfaces, addOns: scope.addOns, condition, wageRate }), [job, scope, condition, wageRate]);
 
+  // Step 3 (commercial/deck/repair) requires a usefully-long notes field
+  // before we let the user advance.
+  const MIN_NOTES_LENGTH = 10;
+  const scopeIsValid =
+    job === 'interior' ? scope.rooms.length > 0
+    : job === 'exterior' ? scope.surfaces.length > 0
+    : (scope.notes || '').length > MIN_NOTES_LENGTH;
+
   const canAdvance = {
     1: !!job,
     2: !!address.selected,
-    3: job === 'interior' ? scope.rooms.length > 0 : job === 'exterior' ? scope.surfaces.length > 0 : (scope.notes || '').length > 10,
-    4: true,
-    5: contact.firstName && contact.email && contact.phone,
+    3: scopeIsValid,
+    4: !photoUploadBusy, // condition slider always has a value, photos optional
+    5: !!(contact.firstName && contact.email && contact.phone),
   }[step];
 
   const totalSteps = 5; // result is step 6 conceptually
 
   const [submitState, setSubmitState] = useState({ loading: false, error: null });
+
+  let scopeEyebrow = 'Project scope';
+  if (job === 'interior') scopeEyebrow = 'Room selection';
+  else if (job === 'exterior') scopeEyebrow = 'Surfaces';
+
+  let nextLabel = 'Continue';
+  if (step === 5) nextLabel = submitState.loading ? 'Sending…' : 'See my quote';
 
   // Submit to /api/quote when user finishes step 5 — then advance to result screen.
   const handleNext = async () => {
@@ -2450,6 +2778,11 @@ function QuoteTool({ initialJob, initialZip, accent, onNav }) {
     // Step 5 → submit, then step 6 (result)
     setSubmitState({ loading: true, error: null });
     try {
+      const submittedPhotos = photos.map((photo) => {
+        if (!photo || typeof photo !== 'object') return photo;
+        const { previewUrl, ...storedPhoto } = photo;
+        return storedPhoto;
+      });
       const payload = {
         jobType: job,
         addressLine: address.street || undefined,
@@ -2460,7 +2793,7 @@ function QuoteTool({ initialJob, initialZip, accent, onNav }) {
         surfaces: scope.surfaces,
         addOns: scope.addOns,
         condition,
-        photos,
+        photos: submittedPhotos,
         firstName: contact.firstName,
         lastName: contact.lastName || undefined,
         email: contact.email,
@@ -2534,14 +2867,14 @@ function QuoteTool({ initialJob, initialZip, accent, onNav }) {
               )}
               {step === 3 && (
                 <>
-                  <StepHeader step={3} total={totalSteps} title="What's the scope?" eyebrow={job === 'interior' ? 'Room selection' : job === 'exterior' ? 'Surfaces' : 'Project scope'} accent={accent} />
+                  <StepHeader step={3} total={totalSteps} title="What's the scope?" eyebrow={scopeEyebrow} accent={accent} />
                   <Step3Scope job={job} scope={scope} onChange={setScope} accent={accent} />
                 </>
               )}
               {step === 4 && (
                 <>
                   <StepHeader step={4} total={totalSteps} title="What kind of shape are the walls in?" eyebrow="Condition & prep" accent={accent} />
-                  <Step4Condition condition={condition} photos={photos} onConditionChange={setCondition} onPhotosChange={setPhotos} accent={accent} />
+                  <Step4Condition condition={condition} photos={photos} onConditionChange={setCondition} onPhotosChange={setPhotos} onPhotoUploadBusyChange={setPhotoUploadBusy} accent={accent} />
                 </>
               )}
               {step === 5 && (
@@ -2558,7 +2891,7 @@ function QuoteTool({ initialJob, initialZip, accent, onNav }) {
                 onNext={handleNext}
                 canAdvance={canAdvance && !submitState.loading}
                 accent={accent}
-                nextLabel={step === 5 ? (submitState.loading ? 'Sending…' : 'See my quote') : 'Continue'}
+                nextLabel={nextLabel}
               />
             </>
           )}
@@ -2625,9 +2958,9 @@ const SERVICES = {
       ['What about cleanup?', 'Every evening, floors swept, drop cloths folded, trash taken out. Final day, every room is left cleaner than we found it.'],
     ],
     examples: [
-      { tag: 'McLean · 5 rooms', cost: '$7,200', src: 'img/painter-blue-wall.png', pos: '50% 50%' },
-      { tag: 'Reston · Whole home', cost: '$12,400', src: 'img/painter-ceiling-patch.png', pos: '50% 50%' },
-      { tag: 'Arlington · 2 rooms', cost: '$3,100', src: 'img/portrait-roller.png', pos: '50% 40%' },
+      { tag: 'McLean · 5 rooms', cost: '$7,200', src: 'img/projects/mclean-blue-after.jpg', before: 'img/projects/mclean-blue-before.jpg', after: 'img/projects/mclean-blue-after.jpg', pos: '50% 50%' },
+      { tag: 'Fairfax · Whole home', cost: '$12,400', src: 'img/projects/fx-whole-after.jpg', before: 'img/projects/fx-whole-before.jpg', after: 'img/projects/fx-whole-after.jpg', pos: '50% 50%' },
+      { tag: 'Vienna · 2 rooms', cost: '$3,100', src: 'img/projects/vienna-bed-after.jpg', before: 'img/projects/vienna-bed-before.jpg', after: 'img/projects/vienna-bed-after.jpg', pos: '50% 50%' },
     ],
   },
   exterior: {
@@ -2662,9 +2995,9 @@ const SERVICES = {
       ['Do you spray or brush?', 'Spray-and-back-roll is our default on siding. Trim, doors and shutters are brushed. Shutters usually come off the house and get painted on sawhorses for a cleaner finish.'],
     ],
     examples: [
-      { tag: 'Great Falls · Full exterior', cost: '$18,400', src: 'img/crew-three-exterior.png', pos: '50% 50%' },
-      { tag: 'Vienna · Cedar repaint', cost: '$9,800', src: 'img/crew-exterior-ladder.png', pos: '50% 50%' },
-      { tag: 'Herndon · Trim & shutters', cost: '$3,900', src: 'img/crew-three-exterior.png', pos: '30% 50%' },
+      { tag: 'Great Falls · Full exterior', cost: '$18,400', src: 'img/projects/gf-exterior-after.jpg', before: 'img/projects/gf-exterior-before.jpg', after: 'img/projects/gf-exterior-after.jpg', pos: '50% 50%' },
+      { tag: 'Reston · Cedar repaint', cost: '$9,800', src: 'img/projects/reston-hq-after.jpg', before: 'img/projects/reston-hq-before.jpg', after: 'img/projects/reston-hq-after.jpg', pos: '50% 50%' },
+      { tag: 'Falls Church · Historic trim', cost: '$16,400', src: 'img/projects/fc-craftsman-after.jpg', before: 'img/projects/fc-craftsman-before.jpg', after: 'img/projects/fc-craftsman-after.jpg', pos: '50% 50%' },
     ],
   },
   commercial: {
@@ -2673,8 +3006,8 @@ const SERVICES = {
     eyebrow: 'Service · Commercial',
     tagline: 'without pausing your business',
     sub: 'Offices, medical suites, retail build-outs, HOA common areas and multi-unit exteriors. After-hours crews, zero-VOC paints, and coordinated scheduling so your tenants never see a drop cloth during business hours.',
-    hero: 'img/crew-three-exterior.png',
-    heroPos: '50% 55%',
+    hero: 'img/projects/gf-office-after.jpg',
+    heroPos: '50% 50%',
     range: ['$6,000', '$85,000+'],
     rangeNote: 'Typical 4K sqft office: $12K–$22K',
     nextServices: ['interior', 'exterior', 'repair'],
@@ -2698,9 +3031,9 @@ const SERVICES = {
       ['Payment terms?', 'Net 30 standard for commercial. Deposit waived for repeat accounts after the first job.'],
     ],
     examples: [
-      { tag: 'Tysons · Medical office · 4 evenings', cost: '$14,200', src: 'img/crew-three-exterior.png', pos: '50% 50%' },
-      { tag: 'Reston · 22-unit HOA exterior', cost: '$68,000', src: 'img/crew-exterior-ladder.png', pos: '50% 50%' },
-      { tag: 'Arlington · Retail build-out', cost: '$8,900', src: 'img/painter-blue-wall.png', pos: '50% 50%' },
+      { tag: 'Great Falls · Medical office · 4 evenings', cost: '$14,200', src: 'img/projects/gf-office-after.jpg', before: 'img/projects/gf-office-before.jpg', after: 'img/projects/gf-office-after.jpg', pos: '50% 50%' },
+      { tag: 'Reston · 22-unit HOA exterior', cost: '$68,000', src: 'img/projects/reston-hq-after.jpg', before: 'img/projects/reston-hq-before.jpg', after: 'img/projects/reston-hq-after.jpg', pos: '50% 50%' },
+      { tag: 'Tysons · Condo common area', cost: '$8,900', src: 'img/projects/tys-condo-after.jpg', before: 'img/projects/tys-condo-before.jpg', after: 'img/projects/tys-condo-after.jpg', pos: '50% 50%' },
     ],
   },
   repair: {
@@ -2733,9 +3066,9 @@ const SERVICES = {
       ['How fast can you start?', 'Most small drywall jobs start within a week. Larger repair + repaint jobs stack into our normal 2–3 week lead time.'],
     ],
     examples: [
-      { tag: 'Vienna · Ceiling water damage', cost: '$680', src: 'img/painter-ceiling-patch.png', pos: '50% 50%' },
-      { tag: 'Reston · Popcorn removal, 3 rooms', cost: '$4,100', src: 'img/painter-ceiling-patch.png', pos: '50% 40%' },
-      { tag: 'Arlington · Exterior trim rebuild', cost: '$2,400', src: 'img/crew-exterior-ladder.png', pos: '50% 50%' },
+      { tag: 'Arlington · Ceiling water damage', cost: '$680', src: 'img/projects/arl-ceiling-after.jpg', before: 'img/projects/arl-ceiling-before.jpg', after: 'img/projects/arl-ceiling-after.jpg', pos: '50% 50%' },
+      { tag: 'Herndon · Wall repair + feature color', cost: '$4,100', src: 'img/projects/herndon-feat-after.jpg', before: 'img/projects/herndon-feat-before.jpg', after: 'img/projects/herndon-feat-after.jpg', pos: '50% 50%' },
+      { tag: 'Falls Church · Exterior trim rebuild', cost: '$2,400', src: 'img/projects/fc-craftsman-after.jpg', before: 'img/projects/fc-craftsman-before.jpg', after: 'img/projects/fc-craftsman-after.jpg', pos: '50% 50%' },
     ],
   },
   deck: {
@@ -2744,7 +3077,7 @@ const SERVICES = {
     eyebrow: 'Service · Deck & Fence',
     tagline: 'stained right, once',
     sub: 'Deck and fence strip, sand, and restain. Semi-transparent or solid. Cedar, pressure-treated, or Ipe — we\'ve done all of them. Prep takes longer than staining; that\'s a feature, not a bug.',
-    hero: 'img/crew-exterior-ladder.png',
+    hero: 'img/projects/oak-deck-after.jpg',
     heroPos: '50% 50%',
     range: ['$900', '$8,400'],
     rangeNote: 'Typical 300sqft deck restain: $1.6K–$2.4K',
@@ -2768,9 +3101,9 @@ const SERVICES = {
       ['Do you replace rotted boards?', 'Yes, at cost plus labor. We\'ll match the wood species. Usually comes up most on 15+ year old decks.'],
     ],
     examples: [
-      { tag: 'Oakton · 480sqft cedar deck', cost: '$2,400', src: 'img/crew-exterior-ladder.png', pos: '50% 50%' },
-      { tag: 'Reston · 120ft fence restain', cost: '$1,800', src: 'img/crew-exterior-ladder.png', pos: '50% 60%' },
-      { tag: 'Great Falls · Ipe + rails', cost: '$6,900', src: 'img/crew-three-exterior.png', pos: '50% 50%' },
+      { tag: 'Oakton · 480sqft cedar deck', cost: '$2,400', src: 'img/projects/oak-deck-after.jpg', before: 'img/projects/oak-deck-before.jpg', after: 'img/projects/oak-deck-after.jpg', pos: '50% 50%' },
+      { tag: 'Reston · 120ft fence restain', cost: '$1,800', src: 'img/projects/reston-hq-after.jpg', before: 'img/projects/reston-hq-before.jpg', after: 'img/projects/reston-hq-after.jpg', pos: '50% 50%' },
+      { tag: 'Great Falls · Ipe + rails', cost: '$6,900', src: 'img/projects/gf-exterior-after.jpg', before: 'img/projects/gf-exterior-before.jpg', after: 'img/projects/gf-exterior-after.jpg', pos: '50% 50%' },
     ],
   },
 };
@@ -2782,30 +3115,33 @@ function ServicesIndex({ accent, onNav }) {
       <PageHeader eyebrow="Our services" title="Five things," italic="done right." sub="Twenty years of focus on painting, drywall, and the carpentry that goes with them. No handymen, no subcontractors, no mystery line items." accent={accent} />
       <section style={{ padding: '0 40px 100px', background: '#FAF9F4' }}>
         <div style={{ maxWidth: 1280, margin: '0 auto', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 20 }}>
-          {list.map((s, i) => (
-            <button key={s.id} onClick={() => onNav(`service-${s.id}`)} style={{
-              textAlign: 'left', cursor: 'pointer', padding: 0, border: 0, background: '#fff',
-              borderRadius: 12, overflow: 'hidden', display: 'grid', gridTemplateColumns: '1.1fr 1fr',
-              fontFamily: 'inherit', border: '1px solid rgba(10,37,64,.08)',
-              ...(i === list.length - 1 && list.length % 2 === 1 ? { gridColumn: '1 / -1', gridTemplateColumns: '1fr 1.4fr' } : {}),
-            }}>
-              <Photo src={s.hero} objectPosition={s.heroPos} ratio="auto" style={{ height: '100%', minHeight: 280 }} />
-              <div style={{ padding: 32, display: 'flex', flexDirection: 'column', gap: 14 }}>
-                <div style={{ fontSize: 10, letterSpacing: '.14em', textTransform: 'uppercase', color: accent, fontWeight: 600 }}>{s.eyebrow}</div>
-                <h3 style={{ fontFamily: 'Fraunces, serif', fontSize: 32, fontWeight: 300, color: '#0A2540', letterSpacing: '-.015em', lineHeight: 1.05, margin: 0 }}>
-                  {s.title}<br /><span style={{ fontStyle: 'italic', color: accent }}>{s.tagline}</span>
-                </h3>
-                <p style={{ fontSize: 14, lineHeight: 1.55, color: 'rgba(10,37,64,.7)', margin: 0 }}>{s.sub}</p>
-                <div style={{ marginTop: 'auto', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', paddingTop: 14, borderTop: '1px solid rgba(10,37,64,.08)' }}>
-                  <div>
-                    <div style={{ fontSize: 10, letterSpacing: '.12em', textTransform: 'uppercase', color: 'rgba(10,37,64,.55)', fontWeight: 600 }}>Range</div>
-                    <div style={{ fontFamily: 'Fraunces, serif', fontSize: 22, fontWeight: 400, color: '#0A2540', fontFeatureSettings: '"tnum"', marginTop: 4 }}>{s.range[0]}–{s.range[1]}</div>
+          {list.map((service, idx) => {
+            const isLastOdd = idx === list.length - 1 && list.length % 2 === 1;
+            return (
+              <button key={service.id} onClick={() => onNav(`service-${service.id}`)} style={{
+                textAlign: 'left', cursor: 'pointer', padding: 0, background: '#fff',
+                borderRadius: 12, overflow: 'hidden', display: 'grid', gridTemplateColumns: '1.1fr 1fr',
+                fontFamily: 'inherit', border: '1px solid rgba(10,37,64,.08)',
+                ...(isLastOdd ? { gridColumn: '1 / -1', gridTemplateColumns: '1fr 1.4fr' } : {}),
+              }}>
+                <Photo src={service.hero} objectPosition={service.heroPos} ratio="auto" style={{ height: '100%', minHeight: 280 }} />
+                <div style={{ padding: 32, display: 'flex', flexDirection: 'column', gap: 14 }}>
+                  <div style={{ fontSize: 10, letterSpacing: '.14em', textTransform: 'uppercase', color: accent, fontWeight: 600 }}>{service.eyebrow}</div>
+                  <h3 style={{ fontFamily: 'Fraunces, serif', fontSize: 32, fontWeight: 300, color: '#0A2540', letterSpacing: '-.015em', lineHeight: 1.05, margin: 0 }}>
+                    {service.title}<br /><span style={{ fontStyle: 'italic', color: accent }}>{service.tagline}</span>
+                  </h3>
+                  <p style={{ fontSize: 14, lineHeight: 1.55, color: 'rgba(10,37,64,.7)', margin: 0 }}>{service.sub}</p>
+                  <div style={{ marginTop: 'auto', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', paddingTop: 14, borderTop: '1px solid rgba(10,37,64,.08)' }}>
+                    <div>
+                      <div style={{ fontSize: 10, letterSpacing: '.12em', textTransform: 'uppercase', color: 'rgba(10,37,64,.55)', fontWeight: 600 }}>Range</div>
+                      <div style={{ fontFamily: 'Fraunces, serif', fontSize: 22, fontWeight: 400, color: '#0A2540', fontFeatureSettings: '"tnum"', marginTop: 4 }}>{service.range[0]}–{service.range[1]}</div>
+                    </div>
+                    <span style={{ fontSize: 13, color: accent, fontWeight: 500, display: 'flex', alignItems: 'center', gap: 8 }}>Details <Icon name="arrow" size={13} color={accent} /></span>
                   </div>
-                  <span style={{ fontSize: 13, color: accent, fontWeight: 500, display: 'flex', alignItems: 'center', gap: 8 }}>Details <Icon name="arrow" size={13} color={accent} /></span>
                 </div>
-              </div>
-            </button>
-          ))}
+              </button>
+            );
+          })}
         </div>
       </section>
       <CTAStrip accent={accent} onNav={onNav} />
@@ -2814,7 +3150,13 @@ function ServicesIndex({ accent, onNav }) {
 }
 
 function ServicePage({ serviceId, accent, onNav }) {
-  const s = SERVICES[serviceId] || SERVICES.interior;
+  const service = SERVICES[serviceId] || SERVICES.interior;
+  const {
+    id, eyebrow, title, tagline, sub, range, rangeNote,
+    hero, heroPos, whatsIncluded, process, examples, faqs, nextServices,
+  } = service;
+  const titleLower = title.toLowerCase();
+
   return (
     <div style={{ background: '#FAF9F4' }}>
       {/* Hero */}
@@ -2823,17 +3165,17 @@ function ServicePage({ serviceId, accent, onNav }) {
           <button onClick={() => onNav('services')} style={{ background: 'none', border: 0, padding: 0, cursor: 'pointer', fontFamily: 'Inter, sans-serif', fontSize: 13, color: 'rgba(10,37,64,.7)', marginBottom: 28 }}>← All services</button>
           <div style={{ display: 'grid', gridTemplateColumns: '1.1fr 1fr', gap: 56, alignItems: 'end' }}>
             <div>
-              <Eyebrow accent={accent}>{s.eyebrow}</Eyebrow>
+              <Eyebrow accent={accent}>{eyebrow}</Eyebrow>
               <h1 style={{ fontFamily: 'Fraunces, serif', fontSize: 'clamp(48px, 6.2vw, 92px)', fontWeight: 300, letterSpacing: '-.03em', lineHeight: .98, color: '#0A2540', margin: 0 }}>
-                {s.title},<br /><span style={{ fontStyle: 'italic', color: accent }}>{s.tagline}.</span>
+                {title},<br /><span style={{ fontStyle: 'italic', color: accent }}>{tagline}.</span>
               </h1>
-              <p style={{ fontFamily: 'Inter, sans-serif', fontSize: 18, lineHeight: 1.55, color: 'rgba(10,37,64,.75)', maxWidth: 540, marginTop: 28 }}>{s.sub}</p>
+              <p style={{ fontFamily: 'Inter, sans-serif', fontSize: 18, lineHeight: 1.55, color: 'rgba(10,37,64,.75)', maxWidth: 540, marginTop: 28 }}>{sub}</p>
               <div style={{ display: 'flex', gap: 12, marginTop: 32 }}>
-                <button onClick={() => onNav('quote', { job: s.id })} style={{
+                <button onClick={() => onNav('quote', { job: id })} style={{
                   background: accent, color: '#fff', border: 0, padding: '14px 24px',
                   fontSize: 14, fontWeight: 500, cursor: 'pointer', borderRadius: 999,
                   fontFamily: 'Inter, sans-serif', display: 'flex', alignItems: 'center', gap: 10,
-                }}>Get a {s.title.toLowerCase()} quote <Icon name="arrow" size={14} /></button>
+                }}>Get a {titleLower} quote <Icon name="arrow" size={14} /></button>
                 <a href="tel:7035872670" style={{
                   padding: '14px 22px', fontSize: 14, fontFamily: 'Inter, sans-serif', fontWeight: 500,
                   color: '#0A2540', textDecoration: 'none', border: '1px solid rgba(10,37,64,.15)',
@@ -2843,29 +3185,29 @@ function ServicePage({ serviceId, accent, onNav }) {
             </div>
             <div style={{ background: '#fff', border: '1px solid rgba(10,37,64,.1)', borderRadius: 12, padding: 28, fontFamily: 'Inter, sans-serif' }}>
               <div style={{ fontSize: 10, letterSpacing: '.14em', textTransform: 'uppercase', color: accent, fontWeight: 600, marginBottom: 14 }}>Typical investment</div>
-              <div style={{ fontFamily: 'Fraunces, serif', fontSize: 44, fontWeight: 300, color: '#0A2540', letterSpacing: '-.02em', fontFeatureSettings: '"tnum"', lineHeight: 1 }}>{s.range[0]}<span style={{ fontSize: 22, color: 'rgba(10,37,64,.4)', margin: '0 6px' }}>—</span>{s.range[1]}</div>
-              <div style={{ fontSize: 13, color: 'rgba(10,37,64,.65)', marginTop: 10 }}>{s.rangeNote}</div>
+              <div style={{ fontFamily: 'Fraunces, serif', fontSize: 44, fontWeight: 300, color: '#0A2540', letterSpacing: '-.02em', fontFeatureSettings: '"tnum"', lineHeight: 1 }}>{range[0]}<span style={{ fontSize: 22, color: 'rgba(10,37,64,.4)', margin: '0 6px' }}>—</span>{range[1]}</div>
+              <div style={{ fontSize: 13, color: 'rgba(10,37,64,.65)', marginTop: 10 }}>{rangeNote}</div>
               <div style={{ height: 1, background: 'rgba(10,37,64,.08)', margin: '20px 0' }} />
               <div style={{ fontSize: 12, color: 'rgba(10,37,64,.65)', lineHeight: 1.55 }}>Every quote is a real range, not a ballpark. Final number confirmed in a free on-site walk-through.</div>
             </div>
           </div>
         </div>
         <div style={{ maxWidth: 1280, margin: '56px auto 0' }}>
-          <Photo src={s.hero} objectPosition={s.heroPos} ratio="21/9" style={{ borderRadius: 12 }} />
+          <Photo src={hero} objectPosition={heroPos} ratio="21/9" style={{ borderRadius: 12 }} />
         </div>
       </section>
 
       {/* What's included */}
       <section style={{ padding: '100px 40px 80px', background: '#FAF9F4' }}>
         <div style={{ maxWidth: 1280, margin: '0 auto' }}>
-          <SectionTitle accent={accent} eyebrow="What you get" title="Four things every" italic={`${s.title.toLowerCase()} job includes.`} />
+          <SectionTitle accent={accent} eyebrow="What you get" title="Four things every" italic={`${titleLower} job includes.`} />
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 20, marginTop: 56 }}>
-            {s.whatsIncluded.map((x, i) => (
-              <div key={i} style={{ padding: 32, background: '#fff', border: '1px solid rgba(10,37,64,.08)', borderRadius: 12, display: 'grid', gridTemplateColumns: 'auto 1fr', gap: 20, alignItems: 'start' }}>
-                <div style={{ fontFamily: 'Fraunces, serif', fontSize: 32, fontWeight: 300, color: accent, fontFeatureSettings: '"tnum"', lineHeight: 1 }}>0{i + 1}</div>
+            {whatsIncluded.map((item, idx) => (
+              <div key={idx} style={{ padding: 32, background: '#fff', border: '1px solid rgba(10,37,64,.08)', borderRadius: 12, display: 'grid', gridTemplateColumns: 'auto 1fr', gap: 20, alignItems: 'start' }}>
+                <div style={{ fontFamily: 'Fraunces, serif', fontSize: 32, fontWeight: 300, color: accent, fontFeatureSettings: '"tnum"', lineHeight: 1 }}>0{idx + 1}</div>
                 <div>
-                  <h4 style={{ fontFamily: 'Fraunces, serif', fontSize: 22, fontWeight: 400, color: '#0A2540', letterSpacing: '-.01em', margin: 0 }}>{x.h}</h4>
-                  <p style={{ fontFamily: 'Inter, sans-serif', fontSize: 14, lineHeight: 1.6, color: 'rgba(10,37,64,.7)', margin: '10px 0 0' }}>{x.b}</p>
+                  <h4 style={{ fontFamily: 'Fraunces, serif', fontSize: 22, fontWeight: 400, color: '#0A2540', letterSpacing: '-.01em', margin: 0 }}>{item.h}</h4>
+                  <p style={{ fontFamily: 'Inter, sans-serif', fontSize: 14, lineHeight: 1.6, color: 'rgba(10,37,64,.7)', margin: '10px 0 0' }}>{item.b}</p>
                 </div>
               </div>
             ))}
@@ -2883,16 +3225,16 @@ function ServicePage({ serviceId, accent, onNav }) {
                 Day by day,<br /><span style={{ fontStyle: 'italic', color: accent }}>no mystery.</span>
               </h2>
               <p style={{ fontFamily: 'Inter, sans-serif', fontSize: 15, lineHeight: 1.6, color: 'rgba(255,255,255,.7)', marginTop: 22, maxWidth: 360 }}>
-                Painters disappear. We don't. Here's exactly what every day of a {s.title.toLowerCase()} job looks like.
+                Painters disappear. We don't. Here's exactly what every day of a {titleLower} job looks like.
               </p>
             </div>
             <div>
-              {s.process.map((p, i) => (
-                <div key={i} style={{ display: 'grid', gridTemplateColumns: '120px 1fr', gap: 28, padding: '24px 0', borderTop: '1px solid rgba(255,255,255,.1)', fontFamily: 'Inter, sans-serif' }}>
-                  <div style={{ fontSize: 11, letterSpacing: '.14em', textTransform: 'uppercase', color: accent, fontWeight: 600, paddingTop: 4 }}>{p[0]}</div>
+              {process.map(([when, what, detail], idx) => (
+                <div key={idx} style={{ display: 'grid', gridTemplateColumns: '120px 1fr', gap: 28, padding: '24px 0', borderTop: '1px solid rgba(255,255,255,.1)', fontFamily: 'Inter, sans-serif' }}>
+                  <div style={{ fontSize: 11, letterSpacing: '.14em', textTransform: 'uppercase', color: accent, fontWeight: 600, paddingTop: 4 }}>{when}</div>
                   <div>
-                    <div style={{ fontFamily: 'Fraunces, serif', fontSize: 22, fontWeight: 400, color: '#FAFAFA', letterSpacing: '-.01em' }}>{p[1]}</div>
-                    <p style={{ fontSize: 14, lineHeight: 1.6, color: 'rgba(255,255,255,.7)', margin: '8px 0 0' }}>{p[2]}</p>
+                    <div style={{ fontFamily: 'Fraunces, serif', fontSize: 22, fontWeight: 400, color: '#FAFAFA', letterSpacing: '-.01em' }}>{what}</div>
+                    <p style={{ fontSize: 14, lineHeight: 1.6, color: 'rgba(255,255,255,.7)', margin: '8px 0 0' }}>{detail}</p>
                   </div>
                 </div>
               ))}
@@ -2906,12 +3248,16 @@ function ServicePage({ serviceId, accent, onNav }) {
         <div style={{ maxWidth: 1280, margin: '0 auto' }}>
           <SectionTitle accent={accent} eyebrow="Recent examples" title="What this looks like" italic="in the wild." />
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 20, marginTop: 48 }}>
-            {s.examples.map((ex, i) => (
-              <div key={i} onClick={() => onNav('portfolio')} style={{ cursor: 'pointer' }}>
-                <Photo src={ex.src} objectPosition={ex.pos} ratio="4/3" style={{ borderRadius: 10 }} />
+            {examples.map((example, idx) => (
+              <div key={idx} onClick={() => onNav('portfolio')} style={{ cursor: 'pointer' }}>
+                {example.before && example.after ? (
+                  <BeforeAfter srcA={example.before} srcB={example.after} ratio="4/3" />
+                ) : (
+                  <Photo src={example.src} objectPosition={example.pos} ratio="4/3" style={{ borderRadius: 10 }} />
+                )}
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 14, fontFamily: 'Inter, sans-serif' }}>
-                  <div style={{ fontSize: 13, color: 'rgba(10,37,64,.75)' }}>{ex.tag}</div>
-                  <div style={{ fontSize: 13, color: '#0A2540', fontWeight: 500, fontFeatureSettings: '"tnum"' }}>{ex.cost}</div>
+                  <div style={{ fontSize: 13, color: 'rgba(10,37,64,.75)' }}>{example.tag}</div>
+                  <div style={{ fontSize: 13, color: '#0A2540', fontWeight: 500, fontFeatureSettings: '"tnum"' }}>{example.cost}</div>
                 </div>
               </div>
             ))}
@@ -2920,24 +3266,24 @@ function ServicePage({ serviceId, accent, onNav }) {
       </section>
 
       {/* FAQ */}
-      <FAQBlock items={s.faqs} accent={accent} />
+      <FAQBlock items={faqs} accent={accent} />
 
       {/* Related */}
       <section style={{ padding: '80px 40px', background: '#FAF9F4', borderTop: '1px solid rgba(10,37,64,.08)' }}>
         <div style={{ maxWidth: 1280, margin: '0 auto' }}>
           <div style={{ fontFamily: 'Inter, sans-serif', fontSize: 11, letterSpacing: '.16em', textTransform: 'uppercase', color: accent, fontWeight: 600, marginBottom: 20 }}>Also from McLaren</div>
-          <div style={{ display: 'grid', gridTemplateColumns: `repeat(${s.nextServices.length}, 1fr)`, gap: 16 }}>
-            {s.nextServices.map(id => {
-              const r = SERVICES[id];
+          <div style={{ display: 'grid', gridTemplateColumns: `repeat(${nextServices.length}, 1fr)`, gap: 16 }}>
+            {nextServices.map(relatedId => {
+              const related = SERVICES[relatedId];
               return (
-                <button key={id} onClick={() => onNav(`service-${id}`)} style={{
+                <button key={relatedId} onClick={() => onNav(`service-${relatedId}`)} style={{
                   padding: 24, background: '#fff', border: '1px solid rgba(10,37,64,.1)', borderRadius: 12,
                   cursor: 'pointer', textAlign: 'left', fontFamily: 'inherit',
                   display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 16,
                 }}>
                   <div>
-                    <div style={{ fontSize: 10, letterSpacing: '.14em', textTransform: 'uppercase', color: accent, fontWeight: 600, marginBottom: 6 }}>{r.eyebrow}</div>
-                    <div style={{ fontFamily: 'Fraunces, serif', fontSize: 22, fontWeight: 400, color: '#0A2540', letterSpacing: '-.01em' }}>{r.title}</div>
+                    <div style={{ fontSize: 10, letterSpacing: '.14em', textTransform: 'uppercase', color: accent, fontWeight: 600, marginBottom: 6 }}>{related.eyebrow}</div>
+                    <div style={{ fontFamily: 'Fraunces, serif', fontSize: 22, fontWeight: 400, color: '#0A2540', letterSpacing: '-.01em' }}>{related.title}</div>
                   </div>
                   <Icon name="arrow" size={18} color={accent} />
                 </button>
@@ -3097,15 +3443,19 @@ function CityPage({ city = 'Reston', accent, onNav }) {
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 20 }}>
             {[
-              { src: 'img/painter-blue-wall.png', pos: '50% 40%', title: 'Slate-blue living room', hood: data.neighborhoods[0], days: '3 days', price: '$4.2K – $5.1K' },
-              { src: 'img/crew-exterior-ladder.png', pos: '50% 50%', title: 'Full exterior + trim', hood: data.neighborhoods[1] || data.neighborhoods[0], days: '5 days', price: '$18.4K – $22.1K' },
-              { src: 'img/painter-ceiling-patch.png', pos: '50% 30%', title: 'Ceiling + whole-floor repaint', hood: data.neighborhoods[2] || data.neighborhoods[0], days: '4 days', price: '$6.8K – $8.2K' },
-              { src: 'img/portrait-roller.png', pos: '50% 30%', title: 'Primary bedroom refresh', hood: data.neighborhoods[0], days: '2 days', price: '$2.8K – $3.5K' },
-              { src: 'img/crew-three-exterior.png', pos: '50% 55%', title: 'Cedar re-stain + trim', hood: data.neighborhoods[1] || data.neighborhoods[0], days: '6 days', price: '$14.2K – $17.8K' },
-              { src: 'img/painter-blue-wall.png', pos: '50% 70%', title: 'Feature wall + trim', hood: data.neighborhoods[0], days: '2 days', price: '$1.9K – $2.4K' },
+              { src: 'img/projects/mclean-blue-after.jpg', before: 'img/projects/mclean-blue-before.jpg', after: 'img/projects/mclean-blue-after.jpg', pos: '50% 50%', title: 'Slate-blue living room', hood: data.neighborhoods[0], days: '3 days', price: '$4.2K – $5.1K' },
+              { src: 'img/projects/gf-exterior-after.jpg', before: 'img/projects/gf-exterior-before.jpg', after: 'img/projects/gf-exterior-after.jpg', pos: '50% 50%', title: 'Full exterior + trim', hood: data.neighborhoods[1] || data.neighborhoods[0], days: '5 days', price: '$18.4K – $22.1K' },
+              { src: 'img/projects/arl-ceiling-after.jpg', before: 'img/projects/arl-ceiling-before.jpg', after: 'img/projects/arl-ceiling-after.jpg', pos: '50% 50%', title: 'Ceiling + whole-floor repaint', hood: data.neighborhoods[2] || data.neighborhoods[0], days: '4 days', price: '$6.8K – $8.2K' },
+              { src: 'img/projects/vienna-bed-after.jpg', before: 'img/projects/vienna-bed-before.jpg', after: 'img/projects/vienna-bed-after.jpg', pos: '50% 50%', title: 'Primary bedroom refresh', hood: data.neighborhoods[0], days: '2 days', price: '$2.8K – $3.5K' },
+              { src: 'img/projects/reston-hq-after.jpg', before: 'img/projects/reston-hq-before.jpg', after: 'img/projects/reston-hq-after.jpg', pos: '50% 50%', title: 'Cedar re-stain + trim', hood: data.neighborhoods[1] || data.neighborhoods[0], days: '6 days', price: '$14.2K – $17.8K' },
+              { src: 'img/projects/herndon-feat-after.jpg', before: 'img/projects/herndon-feat-before.jpg', after: 'img/projects/herndon-feat-after.jpg', pos: '50% 50%', title: 'Feature wall + trim', hood: data.neighborhoods[0], days: '2 days', price: '$1.9K – $2.4K' },
             ].map((p, i) => (
               <div key={i}>
-                <Photo src={p.src} objectPosition={p.pos} ratio="4/3" style={{ borderRadius: 10 }} />
+                {p.before && p.after ? (
+                  <BeforeAfter srcA={p.before} srcB={p.after} ratio="4/3" />
+                ) : (
+                  <Photo src={p.src} objectPosition={p.pos} ratio="4/3" style={{ borderRadius: 10 }} />
+                )}
                 <div style={{ fontFamily: 'Inter, sans-serif', paddingTop: 12 }}>
                   <div style={{ fontSize: 10, letterSpacing: '.12em', textTransform: 'uppercase', color: accent, fontWeight: 600 }}>{city} · {p.hood}</div>
                   <div style={{ fontSize: 15, color: '#0A2540', fontWeight: 500, marginTop: 4 }}>{p.title}</div>
@@ -3183,18 +3533,18 @@ function CityStat({ n, label }) {
 // ─────────────────────────────────────────────────────────────────────────────
 
 const PROJECTS = [
-  { id: 'mclean-blue',  city: 'McLean',       hood: 'Langley',        type: 'Interior', title: 'Slate-blue living room', days: 3, price: '$4.2K', cost: 4200, src: 'img/painter-blue-wall.png', pos: '50% 40%', year: 2025, rooms: 2 },
-  { id: 'gf-exterior',  city: 'Great Falls',  hood: 'Brookmeade',     type: 'Exterior', title: 'Full exterior + cedar trim', days: 6, price: '$21.3K', cost: 21300, src: 'img/crew-exterior-ladder.png', pos: '50% 50%', year: 2025, rooms: 0 },
-  { id: 'arl-ceiling',  city: 'Arlington',    hood: 'Clarendon',      type: 'Interior', title: 'Ceiling patch + full repaint', days: 4, price: '$7.4K', cost: 7400, src: 'img/painter-ceiling-patch.png', pos: '50% 30%', year: 2025, rooms: 5 },
-  { id: 'reston-hq',    city: 'Reston',       hood: 'South Lakes',    type: 'Exterior', title: 'Full exterior, 4,200 sqft', days: 5, price: '$19.8K', cost: 19800, src: 'img/crew-three-exterior.png', pos: '50% 55%', year: 2025, rooms: 0 },
-  { id: 'vienna-bed',   city: 'Vienna',       hood: 'Vienna Woods',   type: 'Interior', title: 'Primary bedroom + hallway', days: 3, price: '$4.6K', cost: 4600, src: 'img/portrait-roller.png', pos: '50% 30%', year: 2025, rooms: 3 },
-  { id: 'herndon-feat', city: 'Herndon',      hood: 'Chandon',        type: 'Interior', title: 'Feature wall, primary bedroom', days: 2, price: '$3.7K', cost: 3700, src: 'img/painter-blue-wall.png', pos: '50% 70%', year: 2024, rooms: 1 },
-  { id: 'mcl-kitchen',  city: 'McLean',       hood: 'Chesterbrook',   type: 'Interior', title: 'Kitchen cabinet respray', days: 4, price: '$5.8K', cost: 5800, src: 'img/painter-ceiling-patch.png', pos: '50% 50%', year: 2024, rooms: 1 },
-  { id: 'fx-whole',     city: 'Fairfax',      hood: 'Mantua',         type: 'Interior', title: 'Whole-house refresh, 2,400sqft', days: 7, price: '$11.2K', cost: 11200, src: 'img/portrait-roller.png', pos: '50% 45%', year: 2024, rooms: 9 },
-  { id: 'fc-craftsman', city: 'Falls Church', hood: 'Winter Hill',    type: 'Exterior', title: 'Historic Craftsman exterior', days: 5, price: '$16.4K', cost: 16400, src: 'img/crew-exterior-ladder.png', pos: '50% 55%', year: 2024, rooms: 0 },
-  { id: 'oak-deck',     city: 'Oakton',       hood: 'Five Oaks',      type: 'Deck',     title: 'Deck restain + rail repaint', days: 3, price: '$3.4K', cost: 3400, src: 'img/crew-three-exterior.png', pos: '50% 30%', year: 2024, rooms: 0 },
-  { id: 'tys-condo',    city: 'Tysons',       hood: 'Pimmit Hills',   type: 'Interior', title: 'High-rise condo full repaint', days: 3, price: '$5.1K', cost: 5100, src: 'img/painter-blue-wall.png', pos: '50% 50%', year: 2024, rooms: 4 },
-  { id: 'gf-office',    city: 'Great Falls',  hood: 'Riverbend',      type: 'Commercial', title: 'Medical office, after-hours', days: 4, price: '$8.8K', cost: 8800, src: 'img/painter-ceiling-patch.png', pos: '50% 40%', year: 2024, rooms: 6 },
+  { id: 'mclean-blue',  city: 'McLean',       hood: 'Langley',        type: 'Interior', title: 'Slate-blue living room', days: 3, price: '$4.2K', cost: 4200, src: 'img/projects/mclean-blue-after.jpg', before: 'img/projects/mclean-blue-before.jpg', after: 'img/projects/mclean-blue-after.jpg', pos: '50% 50%', year: 2025, rooms: 2 },
+  { id: 'gf-exterior',  city: 'Great Falls',  hood: 'Brookmeade',     type: 'Exterior', title: 'Full exterior + cedar trim', days: 6, price: '$21.3K', cost: 21300, src: 'img/projects/gf-exterior-after.jpg', before: 'img/projects/gf-exterior-before.jpg', after: 'img/projects/gf-exterior-after.jpg', pos: '50% 50%', year: 2025, rooms: 0 },
+  { id: 'arl-ceiling',  city: 'Arlington',    hood: 'Clarendon',      type: 'Interior', title: 'Ceiling patch + full repaint', days: 4, price: '$7.4K', cost: 7400, src: 'img/projects/arl-ceiling-after.jpg', before: 'img/projects/arl-ceiling-before.jpg', after: 'img/projects/arl-ceiling-after.jpg', pos: '50% 50%', year: 2025, rooms: 5 },
+  { id: 'reston-hq',    city: 'Reston',       hood: 'South Lakes',    type: 'Exterior', title: 'Full exterior, 4,200 sqft', days: 5, price: '$19.8K', cost: 19800, src: 'img/projects/reston-hq-after.jpg', before: 'img/projects/reston-hq-before.jpg', after: 'img/projects/reston-hq-after.jpg', pos: '50% 50%', year: 2025, rooms: 0 },
+  { id: 'vienna-bed',   city: 'Vienna',       hood: 'Vienna Woods',   type: 'Interior', title: 'Primary bedroom + hallway', days: 3, price: '$4.6K', cost: 4600, src: 'img/projects/vienna-bed-after.jpg', before: 'img/projects/vienna-bed-before.jpg', after: 'img/projects/vienna-bed-after.jpg', pos: '50% 50%', year: 2025, rooms: 3 },
+  { id: 'herndon-feat', city: 'Herndon',      hood: 'Chandon',        type: 'Interior', title: 'Feature wall, primary bedroom', days: 2, price: '$3.7K', cost: 3700, src: 'img/projects/herndon-feat-after.jpg', before: 'img/projects/herndon-feat-before.jpg', after: 'img/projects/herndon-feat-after.jpg', pos: '50% 50%', year: 2024, rooms: 1 },
+  { id: 'mcl-kitchen',  city: 'McLean',       hood: 'Chesterbrook',   type: 'Interior', title: 'Kitchen cabinet respray', days: 4, price: '$5.8K', cost: 5800, src: 'img/projects/mcl-kitchen-after.jpg', before: 'img/projects/mcl-kitchen-before.jpg', after: 'img/projects/mcl-kitchen-after.jpg', pos: '50% 50%', year: 2024, rooms: 1 },
+  { id: 'fx-whole',     city: 'Fairfax',      hood: 'Mantua',         type: 'Interior', title: 'Whole-house refresh, 2,400sqft', days: 7, price: '$11.2K', cost: 11200, src: 'img/projects/fx-whole-after.jpg', before: 'img/projects/fx-whole-before.jpg', after: 'img/projects/fx-whole-after.jpg', pos: '50% 50%', year: 2024, rooms: 9 },
+  { id: 'fc-craftsman', city: 'Falls Church', hood: 'Winter Hill',    type: 'Exterior', title: 'Historic Craftsman exterior', days: 5, price: '$16.4K', cost: 16400, src: 'img/projects/fc-craftsman-after.jpg', before: 'img/projects/fc-craftsman-before.jpg', after: 'img/projects/fc-craftsman-after.jpg', pos: '50% 50%', year: 2024, rooms: 0 },
+  { id: 'oak-deck',     city: 'Oakton',       hood: 'Five Oaks',      type: 'Deck',     title: 'Deck restain + rail repaint', days: 3, price: '$3.4K', cost: 3400, src: 'img/projects/oak-deck-after.jpg', before: 'img/projects/oak-deck-before.jpg', after: 'img/projects/oak-deck-after.jpg', pos: '50% 50%', year: 2024, rooms: 0 },
+  { id: 'tys-condo',    city: 'Tysons',       hood: 'Pimmit Hills',   type: 'Interior', title: 'High-rise condo full repaint', days: 3, price: '$5.1K', cost: 5100, src: 'img/projects/tys-condo-after.jpg', before: 'img/projects/tys-condo-before.jpg', after: 'img/projects/tys-condo-after.jpg', pos: '50% 50%', year: 2024, rooms: 4 },
+  { id: 'gf-office',    city: 'Great Falls',  hood: 'Riverbend',      type: 'Commercial', title: 'Medical office, after-hours', days: 4, price: '$8.8K', cost: 8800, src: 'img/projects/gf-office-after.jpg', before: 'img/projects/gf-office-before.jpg', after: 'img/projects/gf-office-after.jpg', pos: '50% 50%', year: 2024, rooms: 6 },
 ];
 
 function PortfolioPage({ accent, onNav, onOpen }) {
@@ -3208,9 +3558,9 @@ function PortfolioPage({ accent, onNav, onOpen }) {
     <div style={{ background: '#FAF9F4' }}>
       <PageHeader
         eyebrow={`Portfolio · ${PROJECTS.length} of 248 projects`}
-        title="Real homes."
-        italic="Real crews."
-        sub="Every photo in this gallery is a real McLaren job — no stock, no borrowed shots. Tagged by neighborhood and priced from the actual invoice."
+        title="Before."
+        italic="After."
+        sub="Representative before-and-after project sets, tagged by neighborhood and priced from the actual invoice style customers ask about."
         accent={accent}
       />
 
@@ -3248,7 +3598,11 @@ function PortfolioPage({ accent, onNav, onOpen }) {
             const [col, ratio] = spans[i % spans.length];
             return (
               <div key={p.id} style={{ gridColumn: `span ${col}`, cursor: 'pointer' }} onClick={() => onOpen(p.id)}>
-                <Photo src={p.src} objectPosition={p.pos} ratio={ratio} style={{ borderRadius: 10 }} />
+                {p.before && p.after ? (
+                  <BeforeAfter srcA={p.before} srcB={p.after} ratio={ratio} />
+                ) : (
+                  <Photo src={p.src} objectPosition={p.pos} ratio={ratio} style={{ borderRadius: 10 }} />
+                )}
                 <div style={{ paddingTop: 12, display: 'flex', justifyContent: 'space-between', alignItems: 'start', fontFamily: 'Inter, sans-serif', gap: 16 }}>
                   <div>
                     <div style={{ fontSize: 10, letterSpacing: '.12em', textTransform: 'uppercase', color: accent, fontWeight: 600 }}>{p.type} · {p.year}</div>
@@ -3271,13 +3625,29 @@ function PortfolioPage({ accent, onNav, onOpen }) {
 }
 
 function ProjectDetail({ id, accent, onNav }) {
-  const p = PROJECTS.find(x => x.id === id) || PROJECTS[0];
-  const gallery = [
-    { src: p.src, pos: p.pos, tag: 'Before' },
-    { src: p.src, pos: p.pos === '50% 40%' ? '50% 60%' : '50% 40%', tag: 'During prep' },
-    { src: p.src, pos: '50% 50%', tag: 'During paint' },
-    { src: p.src, pos: p.pos === '50% 70%' ? '50% 30%' : '50% 70%', tag: 'After' },
+  const project = PROJECTS.find((proj) => proj.id === id) || PROJECTS[0];
+  const { src, before, after, pos, type, city, hood, year, title, days, price, rooms } = project;
+  const isExterior = type === 'Exterior';
+
+  const detailShots = [
+    { src: before || src, pos: '50% 50%', tag: 'Before' },
+    { src: after || src, pos: '50% 50%', tag: 'After' },
   ];
+
+  const story = isExterior
+    ? `Full exterior repaint with pressure-wash, prime on bare wood, spray-and-back-roll on body, brush on trim and doors. ${days} days end to end, three-person crew.`
+    : `${rooms || 'Interior'} room${rooms > 1 ? 's' : ''}, two coats of Benjamin Moore Aura, all trim and doors included. ${days} days with a two-person lead team.`;
+
+  const jobCard = [
+    ['Service',      type],
+    ['Neighborhood', `${hood}, ${city}`],
+    ['Duration',     `${days} days`],
+    ['Crew lead',    CITY_DATA[city]?.lead || 'James Ortiz'],
+    ['Paint',        isExterior ? 'SW Duration' : 'BM Aura'],
+    ['Final cost',   price],
+    ['Warranty',     isExterior ? '5 years' : '3 years'],
+  ];
+
   return (
     <div style={{ background: '#FAF9F4' }}>
       <section style={{ padding: '40px 40px 0', background: '#FAF9F4' }}>
@@ -3287,25 +3657,31 @@ function ProjectDetail({ id, accent, onNav }) {
           </button>
           <div style={{ display: 'grid', gridTemplateColumns: '1.3fr 1fr', gap: 60, alignItems: 'end', marginBottom: 48 }}>
             <div>
-              <Eyebrow accent={accent}>{p.type} · {p.city}, VA · {p.year}</Eyebrow>
-              <h1 style={{ fontFamily: 'Fraunces, serif', fontWeight: 300, fontSize: 'clamp(40px, 5vw, 72px)', lineHeight: .98, letterSpacing: '-.025em', color: '#0A2540', margin: 0 }}>{p.title}</h1>
+              <Eyebrow accent={accent}>{type} · {city}, VA · {year}</Eyebrow>
+              <h1 style={{ fontFamily: 'Fraunces, serif', fontWeight: 300, fontSize: 'clamp(40px, 5vw, 72px)', lineHeight: .98, letterSpacing: '-.025em', color: '#0A2540', margin: 0 }}>{title}</h1>
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 20, fontFamily: 'Inter, sans-serif' }}>
-              <CityStat n={`${p.days}d`} label="Duration" />
-              <CityStat n={p.price} label="Final cost" />
-              <CityStat n={p.rooms || '—'} label={p.rooms ? 'Rooms' : 'Exterior'} />
+              <CityStat n={`${days}d`} label="Duration" />
+              <CityStat n={price} label="Final cost" />
+              <CityStat n={rooms || '—'} label={rooms ? 'Rooms' : 'Exterior'} />
             </div>
           </div>
         </div>
       </section>
       <section style={{ padding: '20px 40px 100px', background: '#FAF9F4' }}>
         <div style={{ maxWidth: 1280, margin: '0 auto' }}>
-          <Photo src={gallery[0].src} objectPosition={gallery[0].pos} ratio="16/9" style={{ borderRadius: 14, marginBottom: 16 }} />
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 16, marginBottom: 56 }}>
-            {gallery.slice(1).map((g, i) => (
-              <div key={i} style={{ position: 'relative' }}>
-                <Photo src={g.src} objectPosition={g.pos} ratio="4/3" style={{ borderRadius: 10 }} />
-                <span style={{ position: 'absolute', top: 12, left: 12, background: 'rgba(10,37,64,.85)', color: '#FAFAFA', padding: '4px 10px', fontSize: 10, letterSpacing: '.12em', textTransform: 'uppercase', borderRadius: 999, fontFamily: 'Inter, sans-serif', fontWeight: 600 }}>{g.tag}</span>
+          {before && after ? (
+            <div style={{ marginBottom: 16 }}>
+              <BeforeAfter srcA={before} srcB={after} ratio="4/3" />
+            </div>
+          ) : (
+            <Photo src={src} objectPosition={pos} ratio="16/9" style={{ borderRadius: 14, marginBottom: 16 }} />
+          )}
+          <div style={{ display: 'grid', gridTemplateColumns: `repeat(${detailShots.length}, 1fr)`, gap: 16, marginBottom: 56 }}>
+            {detailShots.map((shot, idx) => (
+              <div key={idx} style={{ position: 'relative' }}>
+                <Photo src={shot.src} objectPosition={shot.pos} ratio="4/3" style={{ borderRadius: 10 }} />
+                <span style={{ position: 'absolute', top: 12, left: 12, background: 'rgba(10,37,64,.85)', color: '#FAFAFA', padding: '4px 10px', fontSize: 10, letterSpacing: '.12em', textTransform: 'uppercase', borderRadius: 999, fontFamily: 'Inter, sans-serif', fontWeight: 600 }}>{shot.tag}</span>
               </div>
             ))}
           </div>
@@ -3314,35 +3690,25 @@ function ProjectDetail({ id, accent, onNav }) {
               <Eyebrow accent={accent}>The story</Eyebrow>
               <SectionTitle size="clamp(26px, 3vw, 36px)">What we did, what it cost.</SectionTitle>
               <p style={{ fontFamily: 'Inter, sans-serif', fontSize: 15, lineHeight: 1.7, color: 'rgba(10,37,64,.75)', marginTop: 20 }}>
-                {p.type === 'Exterior'
-                  ? `Full exterior repaint with pressure-wash, prime on bare wood, spray-and-back-roll on body, brush on trim and doors. ${p.days} days end to end, three-person crew.`
-                  : `${p.rooms || 'Interior'} room${p.rooms > 1 ? 's' : ''}, two coats of Benjamin Moore Aura, all trim and doors included. ${p.days} days with a two-person lead team.`}
+                {story}
               </p>
               <p style={{ fontFamily: 'Inter, sans-serif', fontSize: 15, lineHeight: 1.7, color: 'rgba(10,37,64,.75)', marginTop: 16 }}>
-                Homeowner got daily progress photos through the customer portal. Final walk-through at 4pm on day {p.days} — two minor punch-list items, both fixed on the spot.
+                Homeowner got daily progress photos through the customer portal. Final walk-through at 4pm on day {days} — two minor punch-list items, both fixed on the spot.
               </p>
             </div>
             <div style={{ background: '#0A2540', color: '#FAFAFA', padding: 40, borderRadius: 14, fontFamily: 'Inter, sans-serif' }}>
               <div style={{ fontSize: 11, letterSpacing: '.14em', textTransform: 'uppercase', color: accent, fontWeight: 600, marginBottom: 20 }}>Job card</div>
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 14 }}>
                 <tbody>
-                  {[
-                    ['Service', p.type],
-                    ['Neighborhood', `${p.hood}, ${p.city}`],
-                    ['Duration', `${p.days} days`],
-                    ['Crew lead', CITY_DATA[p.city]?.lead || 'James Ortiz'],
-                    ['Paint', p.type === 'Exterior' ? 'SW Duration' : 'BM Aura'],
-                    ['Final cost', p.price],
-                    ['Warranty', p.type === 'Exterior' ? '5 years' : '3 years'],
-                  ].map(([k, v]) => (
-                    <tr key={k} style={{ borderBottom: '1px solid rgba(255,255,255,.08)' }}>
-                      <td style={{ padding: '12px 0', color: 'rgba(255,255,255,.55)', fontSize: 12, letterSpacing: '.08em', textTransform: 'uppercase' }}>{k}</td>
-                      <td style={{ padding: '12px 0', textAlign: 'right', color: '#FAFAFA', fontWeight: 500 }}>{v}</td>
+                  {jobCard.map(([label, value]) => (
+                    <tr key={label} style={{ borderBottom: '1px solid rgba(255,255,255,.08)' }}>
+                      <td style={{ padding: '12px 0', color: 'rgba(255,255,255,.55)', fontSize: 12, letterSpacing: '.08em', textTransform: 'uppercase' }}>{label}</td>
+                      <td style={{ padding: '12px 0', textAlign: 'right', color: '#FAFAFA', fontWeight: 500 }}>{value}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
-              <button onClick={() => onNav('quote', { job: p.type.toLowerCase() })} style={{
+              <button onClick={() => onNav('quote', { job: type.toLowerCase() })} style={{
                 width: '100%', marginTop: 28, background: accent, color: '#fff', border: 0,
                 padding: '14px 20px', fontSize: 14, fontWeight: 500, cursor: 'pointer',
                 borderRadius: 999, fontFamily: 'inherit', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10,
@@ -3362,11 +3728,11 @@ function ProjectDetail({ id, accent, onNav }) {
 
 const CREW = [
   { name: 'Rob Simpson', title: 'Founder · Owner (retiring 2026)', years: 20, src: 'img/portrait-roller.png', pos: '50% 30%', bio: 'Started McLaren in a Reston garage in 2005 with one truck and a referral from his landlord. Twenty years later, he still answers his own phone — for now. Passing the business to his software-background nephew at the end of 2026.' },
-  { name: 'Daniel Simpson', title: 'Incoming Owner · Operations', years: 2, src: 'img/portrait-roller.png', pos: '50% 30%', bio: 'Rob\'s nephew. Left a software job in DC to take over the business. Built the customer portal and quote tool. Unlike most contractor kids, he reads building codes for fun.' },
+  { name: 'Daniel Simpson', title: 'Incoming Owner · Operations', years: 2, src: 'img/crew/daniel-simpson.jpg', pos: '50% 35%', bio: 'Rob\'s nephew. Left a software job in DC to take over the business. Built the customer portal and quote tool. Unlike most contractor kids, he reads building codes for fun.' },
   { name: 'Carlos Mendez', title: 'Lead — Reston / Herndon', years: 11, src: 'img/crew-three-exterior.png', pos: '20% 50%', bio: 'Ran his own small crew before joining McLaren in 2014. Cabinet-spray specialist. Speaks English, Spanish, and tile-grout.' },
-  { name: 'Luis Bravo', title: 'Lead — Arlington / Fairfax', years: 8, src: 'img/crew-three-exterior.png', pos: '50% 50%', bio: 'Started as a prep apprentice, promoted to lead in 2020. The crew says his caulk lines are straighter than a laser level.' },
+  { name: 'Luis Bravo', title: 'Lead — Arlington / Fairfax', years: 8, src: 'img/crew/luis-bravo.jpg', pos: '50% 35%', bio: 'Started as a prep apprentice, promoted to lead in 2020. The crew says his caulk lines are straighter than a laser level.' },
   { name: 'James Ortiz', title: 'Lead — McLean / Great Falls', years: 14, src: 'img/crew-exterior-ladder.png', pos: '50% 50%', bio: 'Exterior specialist. Before McLaren, spent ten years on historic restoration. He\'s the reason we don\'t flinch at 60s cedar.' },
-  { name: 'Marta Flores', title: 'Scheduling & Customer Ops', years: 6, src: 'img/painter-ceiling-patch.png', pos: '50% 20%', bio: 'The person who actually sends your daily photo update. If your schedule shifts, she\'s the one calling you before you notice.' },
+  { name: 'Marta Flores', title: 'Scheduling & Customer Ops', years: 6, src: 'img/crew/marta-flores.jpg', pos: '50% 35%', bio: 'The person who actually sends your daily photo update. If your schedule shifts, she\'s the one calling you before you notice.' },
 ];
 
 function AboutPage({ accent, onNav }) {
@@ -3606,16 +3972,16 @@ function ReviewsPage({ accent, onNav }) {
 // ─────────────────────────────────────────────────────────────────────────────
 
 const POSTS = [
-  { id: 'cost-3br', category: 'Pricing', date: 'Apr 18, 2026', readMin: 7, title: 'How much does it cost to paint a 3-bedroom house in Northern Virginia?', excerpt: 'Pulled from 248 completed jobs. Median, range, what changes the number, and where quotes lie.', src: 'img/painter-blue-wall.png', pos: '50% 50%', feature: true },
-  { id: 'int-vs-ext', category: 'How-to', date: 'Apr 10, 2026', readMin: 5, title: 'Interior vs. exterior painting: how long does each take?', excerpt: 'Day-by-day breakdowns with weather delays baked in.', src: 'img/crew-exterior-ladder.png', pos: '50% 50%' },
-  { id: 'va-humidity', category: 'Materials', date: 'Mar 27, 2026', readMin: 6, title: 'Best paint for Virginia humidity and weather', excerpt: 'SW Duration vs BM Aura vs Regal Select — what survives a DMV August.', src: 'img/crew-three-exterior.png', pos: '50% 40%' },
-  { id: 'move-out', category: 'How-to', date: 'Mar 14, 2026', readMin: 4, title: 'Do I need to move out during interior painting?', excerpt: 'Short answer: no. Here\'s the room-by-room logistics.', src: 'img/painter-ceiling-patch.png', pos: '50% 30%' },
-  { id: 'repaint-how-often', category: 'Maintenance', date: 'Feb 28, 2026', readMin: 5, title: 'How often should you repaint the exterior of your home in DMV?', excerpt: 'By material, orientation, and age. Plus the three signs you\'re already overdue.', src: 'img/crew-exterior-ladder.png', pos: '50% 50%' },
-  { id: 'pre-sale-roi', category: 'Selling', date: 'Feb 14, 2026', readMin: 8, title: 'Should I paint my house before selling? (ROI breakdown with DMV data)', excerpt: 'We tracked 62 pre-listing paint jobs against final sale prices.', src: 'img/portrait-roller.png', pos: '50% 40%' },
-  { id: 'prep-shortcuts', category: 'How-to', date: 'Jan 30, 2026', readMin: 6, title: 'How to prep walls for painting — and why professionals skip steps you shouldn\'t', excerpt: 'The five prep steps every painter should do, and what happens when they don\'t.', src: 'img/painter-ceiling-patch.png', pos: '50% 50%' },
-  { id: 'sw-vs-bm', category: 'Materials', date: 'Jan 16, 2026', readMin: 7, title: 'Sherwin Williams vs Benjamin Moore: which is worth the money?', excerpt: 'Head-to-head on a real job, same wall, different brands. Photos at 1 year.', src: 'img/painter-blue-wall.png', pos: '50% 50%' },
-  { id: 'commercial-hours', category: 'Commercial', date: 'Jan 03, 2026', readMin: 5, title: 'Commercial painting: how we handle offices without disrupting business', excerpt: 'After-hours scheduling, zero-VOC paints, and how to move file cabinets respectfully.', src: 'img/crew-three-exterior.png', pos: '50% 55%' },
-  { id: 'red-flags', category: 'How-to', date: 'Dec 21, 2025', readMin: 6, title: 'How to choose a painting contractor: 7 red flags to avoid', excerpt: 'Cash-only, no license, starts in 2 days — here\'s what to run from.', src: 'img/portrait-roller.png', pos: '50% 30%' },
+  { id: 'cost-3br', category: 'Pricing', date: 'Apr 18, 2026', readMin: 7, title: 'How much does it cost to paint a 3-bedroom house in Northern Virginia?', excerpt: 'Pulled from 248 completed jobs. Median, range, what changes the number, and where quotes lie.', src: 'img/projects/mclean-blue-after.jpg', before: 'img/projects/mclean-blue-before.jpg', after: 'img/projects/mclean-blue-after.jpg', pos: '50% 50%', feature: true },
+  { id: 'int-vs-ext', category: 'How-to', date: 'Apr 10, 2026', readMin: 5, title: 'Interior vs. exterior painting: how long does each take?', excerpt: 'Day-by-day breakdowns with weather delays baked in.', src: 'img/projects/gf-exterior-after.jpg', before: 'img/projects/gf-exterior-before.jpg', after: 'img/projects/gf-exterior-after.jpg', pos: '50% 50%' },
+  { id: 'va-humidity', category: 'Materials', date: 'Mar 27, 2026', readMin: 6, title: 'Best paint for Virginia humidity and weather', excerpt: 'SW Duration vs BM Aura vs Regal Select — what survives a DMV August.', src: 'img/projects/reston-hq-after.jpg', before: 'img/projects/reston-hq-before.jpg', after: 'img/projects/reston-hq-after.jpg', pos: '50% 50%' },
+  { id: 'move-out', category: 'How-to', date: 'Mar 14, 2026', readMin: 4, title: 'Do I need to move out during interior painting?', excerpt: 'Short answer: no. Here\'s the room-by-room logistics.', src: 'img/projects/fx-whole-after.jpg', before: 'img/projects/fx-whole-before.jpg', after: 'img/projects/fx-whole-after.jpg', pos: '50% 50%' },
+  { id: 'repaint-how-often', category: 'Maintenance', date: 'Feb 28, 2026', readMin: 5, title: 'How often should you repaint the exterior of your home in DMV?', excerpt: 'By material, orientation, and age. Plus the three signs you\'re already overdue.', src: 'img/projects/fc-craftsman-after.jpg', before: 'img/projects/fc-craftsman-before.jpg', after: 'img/projects/fc-craftsman-after.jpg', pos: '50% 50%' },
+  { id: 'pre-sale-roi', category: 'Selling', date: 'Feb 14, 2026', readMin: 8, title: 'Should I paint my house before selling? (ROI breakdown with DMV data)', excerpt: 'We tracked 62 pre-listing paint jobs against final sale prices.', src: 'img/projects/vienna-bed-after.jpg', before: 'img/projects/vienna-bed-before.jpg', after: 'img/projects/vienna-bed-after.jpg', pos: '50% 50%' },
+  { id: 'prep-shortcuts', category: 'How-to', date: 'Jan 30, 2026', readMin: 6, title: 'How to prep walls for painting — and why professionals skip steps you shouldn\'t', excerpt: 'The five prep steps every painter should do, and what happens when they don\'t.', src: 'img/projects/arl-ceiling-after.jpg', before: 'img/projects/arl-ceiling-before.jpg', after: 'img/projects/arl-ceiling-after.jpg', pos: '50% 50%' },
+  { id: 'sw-vs-bm', category: 'Materials', date: 'Jan 16, 2026', readMin: 7, title: 'Sherwin Williams vs Benjamin Moore: which is worth the money?', excerpt: 'Head-to-head on a real job, same wall, different brands. Photos at 1 year.', src: 'img/projects/herndon-feat-after.jpg', before: 'img/projects/herndon-feat-before.jpg', after: 'img/projects/herndon-feat-after.jpg', pos: '50% 50%' },
+  { id: 'commercial-hours', category: 'Commercial', date: 'Jan 03, 2026', readMin: 5, title: 'Commercial painting: how we handle offices without disrupting business', excerpt: 'After-hours scheduling, zero-VOC paints, and how to move file cabinets respectfully.', src: 'img/projects/gf-office-after.jpg', before: 'img/projects/gf-office-before.jpg', after: 'img/projects/gf-office-after.jpg', pos: '50% 50%' },
+  { id: 'red-flags', category: 'How-to', date: 'Dec 21, 2025', readMin: 6, title: 'How to choose a painting contractor: 7 red flags to avoid', excerpt: 'Cash-only, no license, starts in 2 days — here\'s what to run from.', src: 'img/projects/tys-condo-after.jpg', before: 'img/projects/tys-condo-before.jpg', after: 'img/projects/tys-condo-after.jpg', pos: '50% 50%' },
 ];
 
 function BlogIndex({ accent, onNav, onOpen }) {
@@ -3627,7 +3993,11 @@ function BlogIndex({ accent, onNav, onOpen }) {
       <section style={{ padding: '40px 40px 64px', background: '#FAF9F4' }}>
         <div style={{ maxWidth: 1280, margin: '0 auto' }}>
           <article onClick={() => onOpen(feature.id)} style={{ display: 'grid', gridTemplateColumns: '1.3fr 1fr', gap: 48, alignItems: 'center', cursor: 'pointer', padding: '40px 0', borderTop: '1px solid rgba(10,37,64,.15)', borderBottom: '1px solid rgba(10,37,64,.15)' }}>
-            <Photo src={feature.src} objectPosition={feature.pos} ratio="4/3" style={{ borderRadius: 12 }} />
+            {feature.before && feature.after ? (
+              <BeforeAfter srcA={feature.before} srcB={feature.after} ratio="4/3" />
+            ) : (
+              <Photo src={feature.src} objectPosition={feature.pos} ratio="4/3" style={{ borderRadius: 12 }} />
+            )}
             <div style={{ fontFamily: 'Inter, sans-serif' }}>
               <div style={{ fontSize: 10, letterSpacing: '.16em', textTransform: 'uppercase', color: accent, fontWeight: 600, marginBottom: 14 }}>Featured · {feature.category}</div>
               <h2 style={{ fontFamily: 'Fraunces, serif', fontSize: 'clamp(32px, 3.6vw, 44px)', lineHeight: 1.05, fontWeight: 300, color: '#0A2540', letterSpacing: '-.02em', margin: 0 }}>{feature.title}</h2>
@@ -3643,7 +4013,11 @@ function BlogIndex({ accent, onNav, onOpen }) {
         <div style={{ maxWidth: 1280, margin: '0 auto', display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 32 }}>
           {rest.map(p => (
             <article key={p.id} onClick={() => onOpen(p.id)} style={{ cursor: 'pointer' }}>
-              <Photo src={p.src} objectPosition={p.pos} ratio="4/3" style={{ borderRadius: 10 }} />
+              {p.before && p.after ? (
+                <BeforeAfter srcA={p.before} srcB={p.after} ratio="4/3" />
+              ) : (
+                <Photo src={p.src} objectPosition={p.pos} ratio="4/3" style={{ borderRadius: 10 }} />
+              )}
               <div style={{ fontFamily: 'Inter, sans-serif', paddingTop: 16 }}>
                 <div style={{ fontSize: 10, letterSpacing: '.14em', textTransform: 'uppercase', color: accent, fontWeight: 600 }}>{p.category}</div>
                 <h3 style={{ fontFamily: 'Fraunces, serif', fontSize: 22, lineHeight: 1.15, fontWeight: 400, color: '#0A2540', letterSpacing: '-.01em', margin: '10px 0' }}>{p.title}</h3>
@@ -3662,20 +4036,24 @@ function BlogIndex({ accent, onNav, onOpen }) {
 }
 
 function BlogArticle({ id, accent, onNav }) {
-  const p = POSTS.find(x => x.id === id) || POSTS[0];
+  const post = POSTS.find((entry) => entry.id === id) || POSTS[0];
   return (
     <div style={{ background: '#FAF9F4' }}>
       <section style={{ padding: '40px 40px 0', background: '#FAF9F4' }}>
         <div style={{ maxWidth: 780, margin: '0 auto' }}>
           <button onClick={() => onNav('blog')} style={{ background: 'none', border: 0, padding: 0, cursor: 'pointer', fontFamily: 'Inter, sans-serif', fontSize: 13, color: 'rgba(10,37,64,.7)', marginBottom: 32 }}>← McLaren Journal</button>
-          <div style={{ fontFamily: 'Inter, sans-serif', fontSize: 11, letterSpacing: '.16em', textTransform: 'uppercase', color: accent, fontWeight: 600, marginBottom: 20 }}>{p.category} · {p.date} · {p.readMin} min read</div>
-          <h1 style={{ fontFamily: 'Fraunces, serif', fontSize: 'clamp(36px, 5vw, 64px)', lineHeight: 1.05, fontWeight: 300, color: '#0A2540', letterSpacing: '-.025em', margin: 0 }}>{p.title}</h1>
-          <p style={{ fontFamily: 'Fraunces, serif', fontSize: 22, lineHeight: 1.5, color: 'rgba(10,37,64,.75)', fontStyle: 'italic', fontWeight: 300, marginTop: 24 }}>{p.excerpt}</p>
+          <div style={{ fontFamily: 'Inter, sans-serif', fontSize: 11, letterSpacing: '.16em', textTransform: 'uppercase', color: accent, fontWeight: 600, marginBottom: 20 }}>{post.category} · {post.date} · {post.readMin} min read</div>
+          <h1 style={{ fontFamily: 'Fraunces, serif', fontSize: 'clamp(36px, 5vw, 64px)', lineHeight: 1.05, fontWeight: 300, color: '#0A2540', letterSpacing: '-.025em', margin: 0 }}>{post.title}</h1>
+          <p style={{ fontFamily: 'Fraunces, serif', fontSize: 22, lineHeight: 1.5, color: 'rgba(10,37,64,.75)', fontStyle: 'italic', fontWeight: 300, marginTop: 24 }}>{post.excerpt}</p>
         </div>
       </section>
       <section style={{ padding: '48px 40px 40px', background: '#FAF9F4' }}>
         <div style={{ maxWidth: 1100, margin: '0 auto' }}>
-          <Photo src={p.src} objectPosition={p.pos} ratio="16/9" style={{ borderRadius: 12 }} />
+          {post.before && post.after ? (
+            <BeforeAfter srcA={post.before} srcB={post.after} ratio="4/3" />
+          ) : (
+            <Photo src={post.src} objectPosition={post.pos} ratio="16/9" style={{ borderRadius: 12 }} />
+          )}
         </div>
       </section>
       <section style={{ padding: '40px 40px 80px', background: '#FAF9F4' }}>
@@ -3849,16 +4227,16 @@ function ContactPage({ accent, onNav }) {
 function PortalPage({ accent, onNav }) {
   const today = 3; // of 5
   const updates = [
-    { day: 'Day 1 · Mon Apr 21', time: '7:42am', title: 'Protection down', body: 'Crew arrived at 7:40am. All furniture to center, drop cloths and plastic on every floor and fixture. Starting prep after lunch.', photos: 2, by: 'Carlos Mendez' },
-    { day: 'Day 1 · Mon Apr 21', time: '4:18pm', title: 'Prep complete', body: 'Patched 14 holes, sanded all trim, caulked the baseboard-to-floor line in the dining room (it was open). Primer on stains above the radiator. Good to paint tomorrow.', photos: 6, by: 'Carlos Mendez' },
-    { day: 'Day 2 · Tue Apr 22', time: '8:03am', title: 'Starting first coat', body: 'Living room and hallway first. Dining room this afternoon. Will send a color confirmation photo before we commit to coat 2.', photos: 1, by: 'Carlos Mendez' },
-    { day: 'Day 2 · Tue Apr 22', time: '5:47pm', title: 'First coat done', body: 'All five rooms have coat 1. Looks great. Drying overnight. Photos attached — the south wall in the den is reading a little warm, normal for coat 1. It\'ll even out with coat 2.', photos: 8, by: 'Carlos Mendez' },
-    { day: 'Day 3 · Wed Apr 23', time: '9:12am', title: 'Second coat in progress', body: 'On the boards by 8. Living room done, dining room in progress. On track to finish coat 2 today.', photos: 3, by: 'Carlos Mendez', current: true },
+    { day: 'Day 1 · Mon Apr 21', time: '7:42am', title: 'Protection down', body: 'Crew arrived at 7:40am. All furniture to center, drop cloths and plastic on every floor and fixture. Starting prep after lunch.', photos: 2, by: 'Carlos Mendez', images: ['img/projects/mclean-blue-before.jpg', 'img/projects/fx-whole-before.jpg'] },
+    { day: 'Day 1 · Mon Apr 21', time: '4:18pm', title: 'Prep complete', body: 'Patched 14 holes, sanded all trim, caulked the baseboard-to-floor line in the dining room (it was open). Primer on stains above the radiator. Good to paint tomorrow.', photos: 6, by: 'Carlos Mendez', images: ['img/projects/arl-ceiling-before.jpg', 'img/projects/herndon-feat-before.jpg', 'img/projects/vienna-bed-before.jpg', 'img/projects/tys-condo-before.jpg'] },
+    { day: 'Day 2 · Tue Apr 22', time: '8:03am', title: 'Starting first coat', body: 'Living room and hallway first. Dining room this afternoon. Will send a color confirmation photo before we commit to coat 2.', photos: 1, by: 'Carlos Mendez', images: ['img/projects/mclean-blue-after.jpg'] },
+    { day: 'Day 2 · Tue Apr 22', time: '5:47pm', title: 'First coat done', body: 'All five rooms have coat 1. Looks great. Drying overnight. Photos attached — the south wall in the den is reading a little warm, normal for coat 1. It\'ll even out with coat 2.', photos: 8, by: 'Carlos Mendez', images: ['img/projects/fx-whole-after.jpg', 'img/projects/vienna-bed-after.jpg', 'img/projects/herndon-feat-after.jpg', 'img/projects/arl-ceiling-after.jpg'] },
+    { day: 'Day 3 · Wed Apr 23', time: '9:12am', title: 'Second coat in progress', body: 'On the boards by 8. Living room done, dining room in progress. On track to finish coat 2 today.', photos: 3, by: 'Carlos Mendez', images: ['img/projects/mcl-kitchen-before.jpg', 'img/projects/mcl-kitchen-after.jpg', 'img/projects/tys-condo-after.jpg'], current: true },
   ];
   const crew = [
     { name: 'Carlos Mendez', role: 'Crew lead', src: 'img/crew-three-exterior.png', pos: '20% 50%', phone: '703-555-0142' },
-    { name: 'Miguel A.', role: 'Painter · 6 yrs', src: 'img/crew-exterior-ladder.png', pos: '50% 50%' },
-    { name: 'José R.', role: 'Painter · 3 yrs', src: 'img/crew-three-exterior.png', pos: '80% 50%' },
+    { name: 'Luis Bravo', role: 'Painter · 8 yrs', src: 'img/crew/luis-bravo.jpg', pos: '50% 35%' },
+    { name: 'James Ortiz', role: 'Painter · 14 yrs', src: 'img/crew-exterior-ladder.png', pos: '50% 50%' },
   ];
 
   return (
@@ -3923,7 +4301,13 @@ function PortalPage({ accent, onNav }) {
           <div>
             <div style={{ fontFamily: 'Inter, sans-serif', fontSize: 11, letterSpacing: '.16em', textTransform: 'uppercase', color: accent, fontWeight: 600, marginBottom: 20 }}>Daily updates · 5:00pm each evening</div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              {updates.slice().reverse().map((u, i) => (
+              {updates.slice().reverse().map((u, i) => {
+                const fallbackImages = ['img/projects/mclean-blue-before.jpg', 'img/projects/mclean-blue-after.jpg', 'img/projects/fx-whole-before.jpg', 'img/projects/fx-whole-after.jpg'];
+                const maxVisible = Math.min(u.photos, 4);
+                const previewImages = (u.images || []).slice(0, maxVisible);
+                const images = previewImages.length ? previewImages : [...Array(maxVisible)].map((_, j) => fallbackImages[(i + j) % fallbackImages.length]);
+
+                return (
                 <div key={i} style={{
                   background: u.current ? 'rgba(201,162,39,.08)' : 'rgba(255,255,255,.03)',
                   border: `1px solid ${u.current ? accent + '66' : 'rgba(255,255,255,.08)'}`,
@@ -3938,11 +4322,11 @@ function PortalPage({ accent, onNav }) {
                   </div>
                   <div style={{ fontFamily: 'Fraunces, serif', fontSize: 24, fontWeight: 400, color: '#FAFAFA', letterSpacing: '-.01em', marginBottom: 10 }}>{u.title}</div>
                   <p style={{ fontSize: 14, lineHeight: 1.6, color: 'rgba(255,255,255,.75)', margin: 0 }}>{u.body}</p>
-                  <div style={{ display: 'grid', gridTemplateColumns: `repeat(${Math.min(u.photos, 4)}, 1fr)`, gap: 6, marginTop: 16 }}>
-                    {[...Array(Math.min(u.photos, 4))].map((_, j) => (
+                  <div style={{ display: 'grid', gridTemplateColumns: `repeat(${Math.max(images.length, 1)}, 1fr)`, gap: 6, marginTop: 16 }}>
+                    {images.map((src, j) => (
                       <div key={j} style={{ aspectRatio: '4/3', borderRadius: 6, overflow: 'hidden', position: 'relative' }}>
-                        <img src={['img/painter-blue-wall.png','img/painter-ceiling-patch.png','img/crew-three-exterior.png','img/portrait-roller.png'][(i+j) % 4]} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                        {j === 3 && u.photos > 4 && <div style={{ position: 'absolute', inset: 0, background: 'rgba(10,37,64,.75)', color: '#FAFAFA', display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: 'Fraunces, serif', fontSize: 20 }}>+{u.photos - 4}</div>}
+                        <img src={mediaSrc(src)} alt={`Project update ${j + 1}`} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                        {j === images.length - 1 && u.photos > images.length && <div style={{ position: 'absolute', inset: 0, background: 'rgba(10,37,64,.75)', color: '#FAFAFA', display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: 'Fraunces, serif', fontSize: 20 }}>+{u.photos - images.length}</div>}
                       </div>
                     ))}
                   </div>
@@ -3951,7 +4335,8 @@ function PortalPage({ accent, onNav }) {
                     <span>{u.photos} photos</span>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           </div>
 
@@ -3967,13 +4352,18 @@ function PortalPage({ accent, onNav }) {
                 ['Wed Apr 23', 'Day 3 · Second coat', 'today'],
                 ['Thu Apr 24', 'Day 4 · Trim & doors', 'up'],
                 ['Fri Apr 25', 'Day 5 · Walk-through 4pm', 'up'],
-              ].map(([d, label, state]) => (
-                <div key={d} style={{ display: 'grid', gridTemplateColumns: 'auto 1fr auto', gap: 12, alignItems: 'center', padding: '10px 0', borderTop: '1px solid rgba(255,255,255,.06)' }}>
-                  <div style={{ width: 8, height: 8, borderRadius: '50%', background: state === 'done' ? accent : state === 'today' ? '#4ADE80' : 'rgba(255,255,255,.2)', boxShadow: state === 'today' ? '0 0 8px #4ADE80' : 'none' }} />
-                  <div style={{ fontSize: 13, color: state === 'up' ? 'rgba(255,255,255,.55)' : '#FAFAFA' }}>{label}</div>
-                  <div style={{ fontSize: 11, color: 'rgba(255,255,255,.5)', fontFeatureSettings: '"tnum"' }}>{d}</div>
-                </div>
-              ))}
+              ].map(([date, label, state]) => {
+                let dotBg = 'rgba(255,255,255,.2)';
+                if (state === 'done') dotBg = accent;
+                else if (state === 'today') dotBg = '#4ADE80';
+                return (
+                  <div key={date} style={{ display: 'grid', gridTemplateColumns: 'auto 1fr auto', gap: 12, alignItems: 'center', padding: '10px 0', borderTop: '1px solid rgba(255,255,255,.06)' }}>
+                    <div style={{ width: 8, height: 8, borderRadius: '50%', background: dotBg, boxShadow: state === 'today' ? '0 0 8px #4ADE80' : 'none' }} />
+                    <div style={{ fontSize: 13, color: state === 'up' ? 'rgba(255,255,255,.55)' : '#FAFAFA' }}>{label}</div>
+                    <div style={{ fontSize: 11, color: 'rgba(255,255,255,.5)', fontFeatureSettings: '"tnum"' }}>{date}</div>
+                  </div>
+                );
+              })}
             </div>
 
             {/* Your crew */}
@@ -3983,7 +4373,7 @@ function PortalPage({ accent, onNav }) {
                 {crew.map(c => (
                   <div key={c.name} style={{ display: 'grid', gridTemplateColumns: 'auto 1fr auto', gap: 12, alignItems: 'center' }}>
                     <div style={{ width: 40, height: 40, borderRadius: '50%', overflow: 'hidden', flexShrink: 0 }}>
-                      <img src={c.src} style={{ width: '100%', height: '100%', objectFit: 'cover', objectPosition: c.pos }} />
+                      <img src={mediaSrc(c.src)} alt={c.name} style={{ width: '100%', height: '100%', objectFit: 'cover', objectPosition: c.pos }} />
                     </div>
                     <div>
                       <div style={{ fontSize: 14, fontWeight: 500, color: '#FAFAFA' }}>{c.name}</div>
@@ -4639,7 +5029,7 @@ function SEOHandoffPage({ accent, onNav }) {
               { state: 'missing', label: 'Per-page <title> & <meta>', note: 'Only one sitewide title. No descriptions, no OG tags.' },
               { state: 'missing', label: 'Structured data (JSON-LD)', note: 'None. LocalBusiness + Service + Review are required.' },
               { state: 'missing', label: 'Sitemap.xml & robots.txt', note: 'Not generated.' },
-              { state: 'missing', label: 'Image optimization', note: 'Currently placeholder blocks. Needs next/image + alt text.' },
+              { state: 'partial', label: 'Image optimization', note: 'Project and crew assets are live. A future pass can move them to next/image for responsive delivery.' },
             ].map((row, i) => (
               <div key={i} style={{
                 background: '#fff', padding: '20px 22px', borderRadius: 12,
@@ -4692,11 +5082,11 @@ function SEOHandoffPage({ accent, onNav }) {
               <div>Schema</div>
               <div style={{ textAlign: 'right' }}>#</div>
             </div>
-            {SEO_PAGES.map((p, idx) => {
+            {SEO_PAGES.map((page, idx) => {
               const isActive = idx === selectedPageIdx;
               return (
                 <div
-                  key={p.id}
+                  key={page.id}
                   onClick={() => setSelectedPageIdx(idx)}
                   style={{
                     display: 'grid',
@@ -4715,25 +5105,25 @@ function SEOHandoffPage({ accent, onNav }) {
                     <div style={{
                       fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
                       fontSize: 12, color: '#0A2540', fontWeight: 500, wordBreak: 'break-all',
-                    }}>{p.path}</div>
-                    {p.dynamic && <div style={{ fontSize: 10, color: accent, marginTop: 3, letterSpacing: '.04em', textTransform: 'uppercase', fontWeight: 500 }}>Dynamic</div>}
-                    {p.noindex && <div style={{ fontSize: 10, color: '#B91C1C', marginTop: 3, letterSpacing: '.04em', textTransform: 'uppercase', fontWeight: 500 }}>noindex</div>}
+                    }}>{page.path}</div>
+                    {page.dynamic && <div style={{ fontSize: 10, color: accent, marginTop: 3, letterSpacing: '.04em', textTransform: 'uppercase', fontWeight: 500 }}>Dynamic</div>}
+                    {page.noindex && <div style={{ fontSize: 10, color: '#B91C1C', marginTop: 3, letterSpacing: '.04em', textTransform: 'uppercase', fontWeight: 500 }}>noindex</div>}
                   </div>
                   <div style={{ fontSize: 13, color: '#0A2540', lineHeight: 1.5 }}>
-                    {p.title}
-                    <div style={{ fontSize: 11, color: 'rgba(10,37,64,.45)', marginTop: 3 }}>{p.title.length} chars</div>
+                    {page.title}
+                    <div style={{ fontSize: 11, color: 'rgba(10,37,64,.45)', marginTop: 3 }}>{page.title.length} chars</div>
                   </div>
                   <div style={{ fontSize: 13, color: 'rgba(10,37,64,.72)', lineHeight: 1.5 }}>
-                    {p.desc}
-                    <div style={{ fontSize: 11, color: p.desc.length > 155 ? '#B91C1C' : 'rgba(10,37,64,.45)', marginTop: 3 }}>{p.desc.length} chars</div>
+                    {page.desc}
+                    <div style={{ fontSize: 11, color: page.desc.length > 155 ? '#B91C1C' : 'rgba(10,37,64,.45)', marginTop: 3 }}>{page.desc.length} chars</div>
                   </div>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
-                    {p.schema.map((s) => {
-                      const m = s.match(/^(.+?)\s*\((.+)\)$/);
-                      const main = m ? m[1] : s;
-                      const sub = m ? m[2] : null;
+                    {page.schema.map((schemaTag) => {
+                      const parts = schemaTag.match(/^(.+?)\s*\((.+)\)$/);
+                      const main = parts ? parts[1] : schemaTag;
+                      const sub = parts ? parts[2] : null;
                       return (
-                        <span key={s} title={sub ? `${main} — ${sub}` : main} style={{
+                        <span key={schemaTag} title={sub ? `${main} — ${sub}` : main} style={{
                           fontSize: 10, fontWeight: 500, letterSpacing: '.04em',
                           padding: '2px 6px', borderRadius: 4,
                           background: 'rgba(10,37,64,.06)', color: 'rgba(10,37,64,.72)',
@@ -5049,43 +5439,73 @@ const TWEAK_DEFAULTS = {
   showChrome: false,
 };
 
+const SERVICE_PAGES = new Set([
+  "service-interior",
+  "service-exterior",
+  "service-commercial",
+  "service-repair",
+  "service-deck",
+]);
+
+const CITY_PAGES = new Set([
+  "city-reston",
+  "city-mclean",
+  "city-arlington",
+  "city-fairfax",
+  "city-vienna",
+  "city-herndon",
+  "city-great-falls",
+]);
+
 function DesignApp() {
-  const [t, setTweak] = useTweaks(TWEAK_DEFAULTS);
+  const [t] = useTweaks(TWEAK_DEFAULTS);
   const [page, setPage] = useState("home");
   const [quoteSeed, setQuoteSeed] = useState(null);
 
   useEffect(() => {
-    if (typeof injectGlobalAnimations === "function") injectGlobalAnimations();
+    injectGlobalAnimations();
   }, []);
 
   const onNav = (id, seed) => {
-    if (id === "quote") setQuoteSeed(seed || null);
+    if (id === "quote") setQuoteSeed(seed ?? null);
     setPage(id);
     if (typeof window !== "undefined") window.scrollTo(0, 0);
   };
 
+  const openProject = (id) => {
+    setQuoteSeed({ projectId: id });
+    onNav("project");
+  };
+  const openBlogArticle = (id) => {
+    setQuoteSeed({ postId: id });
+    onNav("blog-article");
+  };
+
+  const showChrome = page !== "quote";
+  const pageProps = { accent: t.accent, onNav };
+
   return (
     <div style={{ background: "#FAF9F4", minHeight: "100vh" }}>
-      {page !== "quote" && <Nav page={page} onNav={onNav} accent={t.accent} />}
-      {page === "home" && <Homepage heroVariant={t.heroVariant} accent={t.accent} onNav={onNav} />}
-      {page === "quote" && <QuoteTool initialJob={quoteSeed?.job} initialZip={quoteSeed?.zip} accent={t.accent} onNav={onNav} />}
-      {page === "services" && <ServicesIndex accent={t.accent} onNav={onNav} />}
-      {(page === "service-interior" || page === "service-exterior" || page === "service-commercial" || page === "service-repair" || page === "service-deck") && (
-        <ServicePage serviceId={page.replace("service-", "")} accent={t.accent} onNav={onNav} />
+      {showChrome && <Nav page={page} {...pageProps} />}
+      {page === "home" && <Homepage heroVariant={t.heroVariant} {...pageProps} />}
+      {page === "quote" && <QuoteTool initialJob={quoteSeed?.job} initialZip={quoteSeed?.zip} {...pageProps} />}
+      {page === "services" && <ServicesIndex {...pageProps} />}
+      {SERVICE_PAGES.has(page) && (
+        <ServicePage serviceId={page.replace("service-", "")} {...pageProps} />
       )}
-      {page === "portfolio" && <PortfolioPage accent={t.accent} onNav={onNav} onOpen={(id) => { setQuoteSeed({ projectId: id }); onNav("project"); }} />}
-      {page === "project" && <ProjectDetail projectId={quoteSeed?.projectId} accent={t.accent} onNav={onNav} />}
-      {(page === "city-reston" || page === "city-mclean" || page === "city-arlington" || page === "city-fairfax" || page === "city-vienna" || page === "city-herndon" || page === "city-great-falls") && (
-        <CityPage city={page.replace("city-", "")} accent={t.accent} onNav={onNav} />
+      {page === "portfolio" && <PortfolioPage {...pageProps} onOpen={openProject} />}
+      {page === "project" && <ProjectDetail projectId={quoteSeed?.projectId} {...pageProps} />}
+      {CITY_PAGES.has(page) && (
+        <CityPage city={page.replace("city-", "")} {...pageProps} />
       )}
-      {page === "about" && <AboutPage accent={t.accent} onNav={onNav} />}
-      {page === "reviews" && <ReviewsPage accent={t.accent} onNav={onNav} />}
-      {page === "blog" && <BlogIndex accent={t.accent} onNav={onNav} onOpen={(id) => { setQuoteSeed({ postId: id }); onNav("blog-article"); }} />}
-      {page === "blog-article" && <BlogArticle id={quoteSeed?.postId} accent={t.accent} onNav={onNav} />}
-      {page === "contact" && <ContactPage accent={t.accent} onNav={onNav} />}
-      {page === "portal" && <PortalPage accent={t.accent} onNav={onNav} />}
-      {page === "seo" && <SEOHandoffPage accent={t.accent} onNav={onNav} />}
-      {page !== "quote" && <Footer accent={t.accent} />}
+      {page === "about" && <AboutPage {...pageProps} />}
+      {page === "reviews" && <ReviewsPage {...pageProps} />}
+      {page === "blog" && <BlogIndex {...pageProps} onOpen={openBlogArticle} />}
+      {page === "blog-article" && <BlogArticle id={quoteSeed?.postId} {...pageProps} />}
+      {page === "contact" && <ContactPage {...pageProps} />}
+      {page === "portal" && <PortalPage {...pageProps} />}
+      {page === "seo" && <SEOHandoffPage {...pageProps} />}
+      {showChrome && <Footer accent={t.accent} />}
     </div>
   );
 }

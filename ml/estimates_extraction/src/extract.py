@@ -1,12 +1,20 @@
 """Call the Anthropic API to extract a structured `LLMExtraction` from the
 plain text of one estimate. Caches results on disk keyed on
-(text_hash, schema_version)."""
+(text_hash, schema_version).
+
+Two backends:
+  - "sdk": direct Anthropic SDK call with tool-calling (default, billed per token)
+  - "cli": shells out to `claude -p ... --json-schema ...` (billed against the
+    user's Claude Code subscription)
+"""
 
 from __future__ import annotations
 
 import hashlib
 import json
 import os
+import shutil
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -17,6 +25,7 @@ from dotenv import load_dotenv
 from src.schema import LLMExtraction, SCHEMA_VERSION
 
 MODEL = "claude-sonnet-4-6"
+MODEL_CLI = "claude-haiku-4-5-20251001"
 
 SYSTEM_PROMPT = """You are extracting structured data from painting-contractor estimate documents.
 
@@ -65,6 +74,29 @@ class ExtractionResult:
     output_tokens: int = 0
 
 
+_LLM_SCHEMA = LLMExtraction.model_json_schema()
+_LLM_SCHEMA_JSON = json.dumps(_LLM_SCHEMA)
+
+TOOL_SCHEMA = {
+    "name": "extract_estimate",
+    "description": "Extract structured fields from the estimate text.",
+    "input_schema": _LLM_SCHEMA,
+}
+
+_CLIENT: Optional[Anthropic] = None
+
+
+def _get_client() -> Anthropic:
+    global _CLIENT
+    if _CLIENT is None:
+        load_dotenv()
+        api_key = os.environ.get("ANTHROPIC_API_KEY")
+        if not api_key:
+            raise RuntimeError("ANTHROPIC_API_KEY not set in env")
+        _CLIENT = Anthropic(api_key=api_key)
+    return _CLIENT
+
+
 def _text_hash(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
@@ -73,15 +105,27 @@ def _cache_path(cache_dir: Path, text: str) -> Path:
     return cache_dir / f"{_text_hash(text)}_v{SCHEMA_VERSION}.json"
 
 
-def _build_tool_schema() -> dict:
-    """Pydantic JSON schema -> Anthropic tool input schema."""
-    schema = LLMExtraction.model_json_schema()
-    # Anthropic accepts the standard JSON schema directly under input_schema.
-    return {
-        "name": "extract_estimate",
-        "description": "Extract structured fields from the estimate text.",
-        "input_schema": schema,
-    }
+def _load_cached(cpath: Path) -> Optional[ExtractionResult]:
+    if not cpath.exists():
+        return None
+    data = json.loads(cpath.read_text())
+    return ExtractionResult(extraction=LLMExtraction(**data), cached=True)
+
+
+def _save_extraction(
+    cpath: Path,
+    payload: dict,
+    input_tokens: int,
+    output_tokens: int,
+) -> ExtractionResult:
+    extraction = LLMExtraction(**payload)
+    cpath.write_text(json.dumps(payload, indent=2))
+    return ExtractionResult(
+        extraction=extraction,
+        cached=False,
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+    )
 
 
 def extract_from_text(
@@ -92,23 +136,16 @@ def extract_from_text(
     """Run one LLM extraction. Returns cached result if available."""
     cache_dir.mkdir(parents=True, exist_ok=True)
     cpath = _cache_path(cache_dir, text)
-    if cpath.exists():
-        data = json.loads(cpath.read_text())
-        return ExtractionResult(extraction=LLMExtraction(**data), cached=True)
+    cached = _load_cached(cpath)
+    if cached is not None:
+        return cached
 
-    if client is None:
-        load_dotenv()
-        api_key = os.environ.get("ANTHROPIC_API_KEY")
-        if not api_key:
-            raise RuntimeError("ANTHROPIC_API_KEY not set in env")
-        client = Anthropic(api_key=api_key)
-
-    tool = _build_tool_schema()
+    client = client or _get_client()
     msg = client.messages.create(
         model=MODEL,
         max_tokens=4096,
         system=SYSTEM_PROMPT,
-        tools=[tool],
+        tools=[TOOL_SCHEMA],
         tool_choice={"type": "tool", "name": "extract_estimate"},
         messages=[{"role": "user", "content": text}],
     )
@@ -121,11 +158,71 @@ def extract_from_text(
     if payload is None:
         raise RuntimeError("LLM did not return tool_use block")
 
-    extraction = LLMExtraction(**payload)
-    cpath.write_text(json.dumps(payload, indent=2))
-    return ExtractionResult(
-        extraction=extraction,
-        cached=False,
-        input_tokens=msg.usage.input_tokens,
-        output_tokens=msg.usage.output_tokens,
+    return _save_extraction(cpath, payload, msg.usage.input_tokens, msg.usage.output_tokens)
+
+
+def extract_from_text_via_cli(
+    text: str,
+    cache_dir: Path,
+    model: str = MODEL_CLI,
+    timeout_s: int = 180,
+) -> ExtractionResult:
+    """Same contract as `extract_from_text`, but invokes the Claude Code CLI
+    in headless mode (`claude -p ... --json-schema ...`). Authenticates via
+    the user's existing Claude Code subscription, so no ANTHROPIC_API_KEY
+    required."""
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    cpath = _cache_path(cache_dir, text)
+    cached = _load_cached(cpath)
+    if cached is not None:
+        return cached
+
+    claude_bin = shutil.which("claude")
+    if claude_bin is None:
+        raise RuntimeError("`claude` CLI not found on PATH")
+
+    cmd = [
+        claude_bin,
+        "-p",
+        "--model", model,
+        "--output-format", "json",
+        "--json-schema", _LLM_SCHEMA_JSON,
+        "--system-prompt", SYSTEM_PROMPT,
+        "--no-session-persistence",
+        "--tools", "",
+    ]
+    proc = subprocess.run(
+        cmd,
+        input=text,
+        capture_output=True,
+        text=True,
+        timeout=timeout_s,
+        check=False,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(
+            f"claude CLI failed (rc={proc.returncode}): {proc.stderr[-500:]}"
+        )
+
+    try:
+        envelope = json.loads(proc.stdout)
+    except json.JSONDecodeError as e:
+        raise RuntimeError(f"claude CLI returned non-JSON: {proc.stdout[:500]}") from e
+
+    if envelope.get("is_error"):
+        raise RuntimeError(f"claude CLI returned error: {envelope.get('result')}")
+
+    payload = envelope.get("structured_output")
+    if not payload:
+        raise RuntimeError(
+            "claude CLI did not return structured_output. Result: "
+            f"{envelope.get('result', '')[:500]}"
+        )
+
+    usage = envelope.get("usage", {}) or {}
+    return _save_extraction(
+        cpath,
+        payload,
+        int(usage.get("input_tokens", 0) or 0),
+        int(usage.get("output_tokens", 0) or 0),
     )

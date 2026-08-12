@@ -1,10 +1,20 @@
 import type { Metadata } from "next";
-import { JsonLd, breadcrumbSchema, serviceSchema } from "@/components/seo/json-ld";
+import { JsonLd, breadcrumbSchema, faqSchema, serviceSchema } from "@/components/seo/json-ld";
 import { SERVICES } from "@/lib/data";
 
 type Props = { children: React.ReactNode; params: { slug: string } };
 
-const SERVICE_META: Record<string, { title: string; description: string; serviceType: string; min: number; max: number }> = {
+type ServiceSlug = keyof typeof SERVICES;
+
+type ServiceMeta = {
+  title: string;
+  description: string;
+  serviceType: string;
+  min: number;
+  max: number;
+};
+
+const SERVICE_META: Record<ServiceSlug, ServiceMeta> = {
   interior: {
     title: "Interior painting in Northern Virginia",
     description: "Whole-home or single-room interior painting. Professional prep, premium paints, same crew start to finish.",
@@ -42,24 +52,29 @@ const SERVICE_META: Record<string, { title: string; description: string; service
   },
 };
 
-export function generateStaticParams() {
+function getMeta(slug: string): ServiceMeta | undefined {
+  return SERVICE_META[slug as ServiceSlug];
+}
+
+export function generateStaticParams(): Array<{ slug: string }> {
   return Object.keys(SERVICES).map((slug) => ({ slug }));
 }
 
 export function generateMetadata({ params }: Props): Metadata {
-  const m = SERVICE_META[params.slug];
-  if (!m) return {};
+  const meta = getMeta(params.slug);
+  if (!meta) return {};
   return {
-    title: m.title,
-    description: m.description,
+    title: meta.title,
+    description: meta.description,
     alternates: { canonical: `/services/${params.slug}` },
-    openGraph: { title: m.title, description: m.description },
+    openGraph: { title: meta.title, description: meta.description },
   };
 }
 
 export default function Layout({ children, params }: Props) {
-  const m = SERVICE_META[params.slug];
-  if (!m) return <>{children}</>;
+  const meta = getMeta(params.slug);
+  if (!meta) return <>{children}</>;
+  const faqs = SERVICES[params.slug as ServiceSlug].faqs.map(([q, a]) => ({ q, a }));
   return (
     <>
       {children}
@@ -68,16 +83,17 @@ export default function Layout({ children, params }: Props) {
           breadcrumbSchema([
             { name: "Home", url: "/" },
             { name: "Services", url: "/services" },
-            { name: m.title, url: `/services/${params.slug}` },
+            { name: meta.title, url: `/services/${params.slug}` },
           ]),
           serviceSchema({
             slug: params.slug,
-            serviceType: m.serviceType,
-            name: m.title,
-            description: m.description,
-            minPrice: m.min,
-            maxPrice: m.max,
+            serviceType: meta.serviceType,
+            name: meta.title,
+            description: meta.description,
+            minPrice: meta.min,
+            maxPrice: meta.max,
           }),
+          ...(faqs.length ? [faqSchema(faqs)] : []),
         ]}
       />
     </>
